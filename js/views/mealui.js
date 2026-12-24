@@ -1,14 +1,14 @@
-// Shared meal UI for Idag and Kost: one day's meals as folded rows. The plan is followed unless you say
-// otherwise. Open a meal and everything is right there: each ingredient's amount (− / type it / +), foods
-// to add, another dish, "Åt inte", "Mer protein", "Åt något annat". The top-up is a row of its own with a
-// picker per day. Nothing locks by itself: you mark the day done ("Klarmarkera dagen"). Calorie changes and
-// a new suggestion sit behind the day's ⋯ menu.
+// Shared meal UI for Idag and Kost: one day's meals as rows. The plan is followed unless you say otherwise.
+// "Annat" on a row opens a sheet: one tap on something you ate before, or a size (small, ordinary, big).
+// Exact amounts and searching are one step further in. "+ Åt något extra" is the same sheet for snacks.
+// Opening a row shows what is in the meal, another dish, and the amounts folded.
 import * as meals from "../meals.js";
 import * as mealplan from "../mealplan.js";
 import * as foods from "../foods.js";
 import { actionMenu, esc } from "../html.js";
 import { createOwnFood, foodHint, editDialog } from "./ownfood.js";
 import * as dishes from "../dishes.js";
+import { dishGroups, openPicker } from "./picker.js";
 
 const nf = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 2 });
 const amount = (i) => `${nf.format(i.amount)} ${i.unit}`;
@@ -16,15 +16,10 @@ const signed = (v) => (v > 0 ? `+${nf.format(v)}` : v < 0 ? `−${nf.format(-v)}
 
 const openMeals = new Set(); // "day:slot" of opened meals, kept while the app runs
 
-// Which week Kost and the shopping list show: this one, or next week.
-export const weekView = { next: false };
-let customFor = null; // "day:slot" whose "Åt något annat" form is open
+const amountsOpen = new Set(); // "day:slot" whose "Ändra mängder" is unfolded
 let addFor = null; // "day:slot" whose "Lägg till livsmedel" search is open
 let swapIndex = null;
-let menuFor = null; // day whose ⋯ menu is open
-let adjustFor = null; // day whose calorie panel is open
-let regenFor = null; // day asking "Nytt förslag?"
-export function closePanels() { customFor = null; addFor = null; menuFor = null; adjustFor = null; regenFor = null; }
+export function closePanels() { addFor = null; }
 
 // Foods picked in the "Åt något annat" form; they fill in kcal and protein. Each row is
 // { nummer, amount, unit, abv? }: a drink is `amount` glasses of `unit` cl, food is `amount` portions or grams.
@@ -33,7 +28,7 @@ let foodsState = "idle"; // idle | loading | ready | failed
 
 const num = (s) => { const v = Number(String(s).trim().replace(",", ".")); return Number.isFinite(v) && v > 0 ? v : NaN; };
 const numText = (v) => (Number.isFinite(v) ? nf.format(v).replace(/\s/g, "") : "");
-const portionGrams = (f) => (/m\. bröd/i.test(f.name) ? 200 : meals.defaultGrams(f));
+const portionGrams = (f) => foods.servingGrams(f) ?? meals.defaultGrams(f);
 
 function rowGrams(r) {
   const f = foods.foodByNumber(r.nummer);
@@ -58,6 +53,7 @@ const validRow = (r) => !!r && Number.isInteger(r.nummer) && Number.isFinite(r.a
 
 function newRow(f) {
   if (foods.isDrink(f)) return { nummer: f.nummer, amount: 1, unit: foods.drinkSize(f), abv: foods.abvOf(f) || undefined };
+  if (foods.servingGrams(f)) return { nummer: f.nummer, amount: 1, unit: "portion" };
   const measure = foods.measureOf(f);
   return { nummer: f.nummer, amount: measure?.amount ?? meals.defaultGrams(f), unit: measure?.unit ?? "g" };
 }
@@ -98,7 +94,7 @@ function calcHtml() {
   }
   customRows = customRows.filter((r) => foods.foodByNumber(r.nummer));
   return `<div class="ing-list" id="c-rows">${calcRowsHtml()}</div>
-    <div class="field"><label for="c-search">Räkna ut från mat (valfritt)</label>
+    <div class="field"><label for="c-search">Sök mat</label>
       <input id="c-search" type="search" autocomplete="off" placeholder="Sök, t.ex. hamburgare, pommes, öl">
       <div class="results" id="c-results"></div>
       <button class="link-btn" type="button" data-act="calc-own">Skapa eget livsmedel</button></div>
@@ -109,9 +105,9 @@ function calcHtml() {
 function customForm(d, slot, prev) {
   const val = (v) => (prev && Number.isFinite(v) ? ` value="${v}"` : "");
   return `<form class="custom-form form" data-day="${d}" data-slot="${slot}" novalidate>
-    <div class="field"><label for="c-name">Vad åt du? (valfritt)</label>
-      <input id="c-name" name="name" type="text" autocomplete="off" maxlength="40"${prev?.name ? ` value="${esc(prev.name)}"` : ""}></div>
     <div id="c-calc">${calcHtml()}</div>
+    <div class="field"><label for="c-name">Namn (valfritt)</label>
+      <input id="c-name" name="name" type="text" autocomplete="off" maxlength="40"${prev?.name ? ` value="${esc(prev.name)}"` : ""}></div>
     <div class="field-pair">
       <div class="field"><label for="c-kcal">Kalorier, ungefär</label>
         <input id="c-kcal" name="kcal" type="text" inputmode="decimal" autocomplete="off" aria-describedby="err-c-kcal"${val(prev?.kcal)}>
@@ -121,7 +117,7 @@ function customForm(d, slot, prev) {
         <p class="field-error" id="err-c-protein" hidden></p></div>
     </div>
     <div class="btn-row">
-      <button class="btn-secondary" type="button" data-act="custom-cancel">Avbryt</button>
+      <button class="btn-secondary" type="button" data-act="sheet-quick">Tillbaka</button>
       <button class="btn-primary" type="submit">Spara</button>
     </div>
   </form>`;
@@ -156,8 +152,8 @@ function addFormHtml(attrs) {
   </div>`;
 }
 
-// An open meal: its ingredients to change right here, foods to add, another dish, and what happened.
-function editHtml(week, d, m, i, planOnly) {
+// The meal's ingredients to change, and foods to add.
+function amountsHtml(d, m) {
   const attrs = `data-day="${d}" data-slot="${m.slot}"`;
   const info = meals.mealInfo(m);
   const dish = meals.dishOf(m.dish);
@@ -195,16 +191,8 @@ function editHtml(week, d, m, i, planOnly) {
   }).join("");
   const adder = addFor === key ? addFormHtml(attrs)
     : canAdd ? `<button class="link-btn add-btn" type="button" data-act="add-open" ${attrs}>+ Lägg till livsmedel</button>` : "";
-  const other = meals.otherMain(week.days[d], m.slot);
-  const offered = meals.DISHES[m.slot] ? meals.DISHES[m.slot].filter((o) => o.id !== other) : [];
-  const options = offered.some((o) => o.id === m.dish) ? offered : [...offered, dish];
-  const picker = options.length > 1
-    ? `<div class="pick-row"><label class="pick-label" for="pick-${d}-${m.slot}">Byt rätt</label>
-      <select class="pick" id="pick-${d}-${m.slot}" ${attrs}>
-        ${options.map((o) => `<option value="${esc(o.id)}"${o.id === m.dish ? " selected" : ""}>${esc(o.name)}</option>`).join("")}
-      </select></div>` : "";
-  const canMore = !meals.isPinned(week, d, i) && meals.canMoreProtein(m);
-  return `<div class="edit-box">
+  return `<details class="more" data-amounts="${key}"${amountsOpen.has(key) || addFor === key ? " open" : ""}><summary>Ändra mängder</summary>
+    <div class="edit-box">
       ${rows}
       ${adder}
       ${meals.isTouched(m) && foods.isLoaded() ? `<details class="recipe-options"><summary>Receptalternativ</summary><div>
@@ -212,49 +200,67 @@ function editHtml(week, d, m, i, planOnly) {
         ${meals.isListed(m.dish) ? `<button type="button" class="link-btn" data-act="recipe-update" ${attrs}>Uppdatera grundreceptet</button>` : ""}
       </div></details>` : ""}
       <p class="note macros">Fett ${info.fat} g · Kolhydrater ${info.carbs} g</p>
-    </div>
-    ${picker}
-    <div class="meal-actions">
-      ${planOnly ? "" : `<button class="btn-secondary" type="button" data-act="skip" ${attrs}>Åt inte</button>`}
-      ${canMore ? `<button class="btn-secondary" type="button" data-act="more-protein" ${attrs}>Mer protein</button>` : ""}
-      ${planOnly ? "" : `<button class="btn-secondary" type="button" data-act="custom-open" ${attrs}>Åt något annat</button>`}
-    </div>
-    ${meals.isTouched(m) ? `<button class="link-btn" type="button" data-act="reset" ${attrs}>Låt appen sätta mängderna</button>` : ""}`;
+      ${meals.isTouched(m) ? `<button class="link-btn" type="button" data-act="reset" ${attrs}>Tillbaka till vanliga mängder</button>` : ""}
+    </div></details>`;
 }
 
-// `planOnly`: a week not started yet: nothing can be skipped or eaten otherwise.
-function mealHtml(week, d, m, i, planOnly) {
+// The dishes a meal can be changed to, the current one included.
+function offeredDishes(day, meal) {
+  const other = meals.otherMain(day, meal.slot);
+  const offered = (meals.DISHES[meal.slot] ?? []).filter((dish) => dish.id !== other);
+  const current = meals.dishOf(meal.dish);
+  return current && !offered.includes(current) ? [...offered, current] : offered;
+}
+
+function mealHtml(week, d, m) {
   const key = `${d}:${m.slot}`;
   const info = meals.mealInfo(m);
   const attrs = `data-day="${d}" data-slot="${m.slot}"`;
-  let body;
-  if (customFor === key) body = customForm(d, m.slot, m.custom ?? null);
-  else if (info.custom) {
-    body = `<p class="note">Du åt något annat i stället för ${esc(meals.dishOf(m.dish)?.name.toLowerCase() ?? "det planerade")}.</p>
-      <div class="meal-actions">
-        <button class="btn-secondary" type="button" data-act="custom-open" ${attrs}>Ändra</button>
-        <button class="btn-secondary" type="button" data-act="custom-undo" ${attrs}>Tillbaka till planen</button>
-      </div>`;
-  } else if (meals.isSkipped(m)) {
-    const rest = meals.dayOver(week, d) ? "" : " Resten av dagen tar igen proteinet.";
-    body = `<p class="note">Du åt inte ${esc(meals.dishOf(m.dish)?.name.toLowerCase() ?? "det här")}.${rest}</p>
-      <button class="btn-secondary" type="button" data-act="skip-undo" ${attrs}>Ångra</button>`;
-  } else body = editHtml(week, d, m, i, planOnly);
-  const badge = info.custom ? ` <span class="badge">Eget</span>`
-    : meals.isSkipped(m) ? ` <span class="badge">Åt inte</span>`
-    : meals.isTouched(m) ? ` <span class="badge">Ändrad</span>` : "";
-  return `<details class="meal${meals.isSkipped(m) ? " skipped" : ""}" data-meal="${key}"${openMeals.has(key) || customFor === key || addFor === key ? " open" : ""}>
+  const planned = esc(meals.dishOf(m.dish)?.name.toLowerCase() ?? "det planerade");
+  const changed = info.custom || meals.isSkipped(m);
+  const body = changed
+    ? `<p class="note">I stället för ${planned}.</p>
+      <button class="btn-secondary" type="button" data-act="undo" ${attrs}>Tillbaka till planen</button>`
+    : `<p class="note">${meals.isFamily(m.dish) ? "En vanlig portion av det familjen äter, med lite mindre pasta, ris eller potatis." : ingredientsText(info)}</p>
+      ${offeredDishes(week.days[d], m).length > 1 ? `<button class="btn-secondary" type="button" data-act="pick-dish" ${attrs} aria-haspopup="dialog">Byt rätt</button>` : ""}
+      ${meals.isFamily(m.dish) ? "" : amountsHtml(d, m)}`;
+  const badge = !changed && meals.isTouched(m) ? ` <span class="badge">Ändrad</span>` : "";
+  return `<div class="meal-row"><details class="meal${meals.isSkipped(m) ? " skipped" : ""}" data-meal="${key}"${openMeals.has(key) || addFor === key ? " open" : ""}>
     <summary><span class="meal-slot">${meals.slotLabel(m.slot)}</span>
-      <span class="meal-name">${esc(info.name)}${badge}</span>
-      <span class="meal-kcal">${info.kcal} kcal · ${info.protein} g</span></summary>
+      <span class="meal-name">${meals.isSkipped(m) ? "Åt inte" : esc(info.name)}${badge}</span>
+      <span class="meal-kcal">${info.kcal} kcal</span></summary>
     <div class="meal-body">${body}</div>
-  </details>`;
+  </details>
+  <button class="btn-secondary other-btn" type="button" data-act="sheet" ${attrs} aria-label="Åt något annat till ${meals.slotLabel(m.slot).toLowerCase()}" aria-haspopup="dialog">Annat</button></div>`;
 }
 
-// A top-up picker for row `k` of day `d`. Row 0: the app suggests one when needed ("auto"), none, or one
-// from your list. Row 1: one from your list, or "Ta bort". On a day that is over there is nothing left for
-// the app to pick: it shows what the day had.
-export function extraSelectHtml(week, d, id = `extra-${d}`, k = 0) {
+// --- The sheet: "Annat" for a meal, or something extra (slot "extra") ---
+const EXTRA = "extra";
+const SIZES = {
+  meal: [["Liten", 400, 20], ["Vanlig", 650, 35], ["Stor", 950, 45]],
+  snack: [["Litet", 150, 5], ["Mellan", 300, 8], ["Stort", 500, 12]],
+};
+const kindOf = (slot) => (slot === EXTRA ? "snack" : "meal");
+let picks = []; // the quick picks shown in the open sheet
+
+function quickHtml(d, slot, meal) {
+  const attrs = `data-day="${d}" data-slot="${slot}"`;
+  picks = mealplan.quickPicks(kindOf(slot));
+  return `<div class="quick-picks">${picks.map((x, i) => `<button type="button" class="quick" data-act="quick-pick" data-i="${i}" ${attrs}>
+      <span>${esc(x.name)}</span><span class="note">ca ${nf.format(x.kcal)} kcal</span></button>`).join("")}</div>
+    <div class="field"><label for="q-name">Något annat? Skriv vad (valfritt) och välj storlek</label>
+      <input id="q-name" type="text" autocomplete="off" maxlength="40"></div>
+    <div class="quick-sizes">${SIZES[kindOf(slot)].map(([label, kcal], i) => `<button type="button" class="quick" data-act="quick-size" data-i="${i}" ${attrs}>
+      <span>${label}</span><span class="note">ca ${kcal} kcal</span></button>`).join("")}</div>
+    <div class="sheet-foot">
+      ${!meal ? "<span></span>" : meal.custom || meals.isSkipped(meal) ? `<button class="link-btn" type="button" data-act="undo" ${attrs}>Tillbaka till planen</button>`
+        : `<button class="link-btn" type="button" data-act="skip" ${attrs}>Åt inte</button>`}
+      <button class="link-btn" type="button" data-act="sheet-exact" ${attrs}>Räkna exakt</button>
+    </div>`;
+}
+
+// A top-up picker for row `k` of day `d`: as planned (row 0), none, or one from your list.
+function extraSelectHtml(week, d, id = `extra-${d}`, k = 0) {
   const day = week.days[d];
   const over = meals.dayOver(week, d);
   const info = meals.extrasInfo(day);
@@ -264,125 +270,55 @@ export function extraSelectHtml(week, d, id = `extra-${d}`, k = 0) {
   const list = [...meals.DISHES.mellanmal];
   if (choice !== "auto" && choice !== "none" && !list.some((o) => o.id === choice) && meals.dishOf(choice)) list.push(meals.dishOf(choice));
   const opt = (v, text) => `<option value="${esc(v)}"${v === choice ? " selected" : ""}>${esc(text)}</option>`;
-  const auto = choice === "auto" && info.length ? `Appens förslag: ${info.map((e) => e.name).join(" + ")}` : "Appen föreslår vid behov";
-  const head = k === 0 ? `${over ? "" : opt("auto", auto)}${opt("none", "Ingen")}` : opt("none", "Ta bort");
-  return `<select class="pick" id="${id}" data-extra-day="${d}" data-row="${k}" aria-label="Påfyllning ${k + 1} ${regenText(d)}">
+  const head = k === 0 ? `${over ? "" : opt("auto", "Enligt planen")}${opt("none", "Ingen")}` : opt("none", "Ta bort");
+  return `<select class="pick" id="${id}" data-extra-day="${d}" data-row="${k}" aria-label="Påfyllning ${k + 1} ">
     ${head}${list.map((o) => opt(o.id, o.name)).join("")}
   </select>`;
 }
 
-// One top-up row like the meals: what it is, how many portions, and the picker. With no top-up: one row
-// "Ingen" with the picker.
+// One top-up row: what it is, how many portions, and the picker.
 function topupRowHtml(week, d, e, k) {
   const day = week.days[d];
   const key = `${d}:extra${k}`;
-  const portion = e ? meals.extraPortions(day, k) : 0;
-  const auto = e && !e.manual;
-  const portions = e ? `<div class="ate-row ing-tweak"><span class="pick-label">Portioner</span><span class="amt-ctl">
+  const portion = meals.extraPortions(day, k);
+  const portions = `<div class="ate-row ing-tweak"><span class="pick-label">Portioner</span><span class="amt-ctl">
       <button class="icon-btn" type="button" data-act="topup-step" data-row="${k}" data-dir="-1" data-day="${d}" aria-label="Halv portion mindre"${portion > 0.5 ? "" : " disabled"}>−</button>
       <span class="ate-val">${nf.format(portion)}</span>
       <button class="icon-btn" type="button" data-act="topup-step" data-row="${k}" data-dir="1" data-day="${d}" aria-label="Halv portion mer"${portion < meals.EXTRA_PORTION_MAX ? "" : " disabled"}>+</button>
-    </span></div>` : "";
+    </span></div>`;
   return `<details class="meal topup-row" data-meal="${key}"${openMeals.has(key) ? " open" : ""}>
-    <summary><span class="meal-slot">Påfyllning${k ? " 2" : ""}</span><span class="meal-name">${e ? esc(e.name) : "Ingen"}${auto ? ` <span class="badge">Förslag</span>` : ""}</span>
-      <span class="meal-kcal">${e ? `${e.kcal} kcal · ${e.protein} g` : ""}</span></summary>
+    <summary><span class="meal-slot">Påfyllning${k ? " 2" : ""}</span><span class="meal-name">${esc(e.name)}</span>
+      <span class="meal-kcal">${e.kcal} kcal</span></summary>
     <div class="meal-body">
-      ${e ? `<p class="note">${ingredientsText(e)}</p>` : ""}
+      <p class="note">${ingredientsText(e)}</p>
       ${portions}
-      ${auto ? `<p class="note">Appens förslag för att nå proteinmålet. Byt eller ta bort om du vill.</p>` : ""}
       <div class="pick-row"><label class="pick-label" for="extra-${d}-${k}">Byt påfyllning</label>${extraSelectHtml(week, d, `extra-${d}-${k}`, k)}</div>
     </div>
   </details>`;
 }
 
-// The day's top-ups, and how much protein is still missing with a button for one more.
-function topupsHtml(week, d, target) {
-  const day = week.days[d];
-  const info = meals.extrasInfo(day);
-  const rows = info.length ? info.map((e, k) => topupRowHtml(week, d, e, k)).join("") : topupRowHtml(week, d, null, 0);
-  const left = meals.proteinShort(day, target);
-  const more = meals.canAddTopup(day, d);
-  if (!left && !more) return rows;
-  return `${rows}<div class="topup-more">
-    ${left > 4 ? `<span class="note">${left} g protein kvar till målet</span>` : "<span></span>"}
-    ${more ? `<button class="link-btn" type="button" data-act="topup-add" data-day="${d}">+ Lägg till påfyllning</button>` : ""}
-  </div>`;
-}
+const PROTEIN_HINT = 15; // g short before a shake is suggested
 
-// The calorie panel ("Justera kalorierna"): more or fewer calories than the target for this day.
-function adjustHtml(day, d, target, bal) {
-  const adj = meals.adjustOf(day);
-  const off = (v) => (meals.canAdjust(target, v) ? "" : " disabled");
-  const btn = (v, text, key, more = "") => `<button class="${key.startsWith("v") ? "" : "icon-btn"}" type="button" data-act="adjust" data-day="${d}" data-kcal="${v}" data-key="${key}"${more}${off(v)}>${text}</button>`;
-  const step = 100;
-  const auto = day.adjustAuto && bal?.days.includes(d) && bal.over
-    ? `<p class="note">Satt av appen: veckan ligger ${nf.format(bal.over)} kcal över.</p>`
-    : meals.adjustByYou(day) ? `<button class="link-btn" type="button" data-act="adjust-auto" data-day="${d}" data-kcal="0">Låt appen jämna ut veckan</button>` : "";
-  return `<div class="adjust-panel">
-    <span class="pick-label">Kalorier jämfört med målet. Proteinet ligger kvar.</span>
-    <div class="ate-row">
-      ${btn(adj - step, "−", "down", ` aria-label="${step} kcal mindre"`)}
-      <span class="ate-val" aria-live="polite">${signed(adj)} kcal</span>
-      ${btn(adj + step, "+", "up", ` aria-label="${step} kcal mer"`)}
-    </div>
-    <div class="seg">${[0, -250, -500, -1000].map((v) => btn(v, v ? signed(v) : "Inget", `v${v}`, ` aria-pressed="${v === adj}"`)).join("")}</div>
-    ${auto}
-    <button class="btn-primary" type="button" data-act="adjust-close" data-day="${d}">Klar</button>
-  </div>`;
-}
-
-// The day's ⋯ menu: calories, a new suggestion.
-function menuHtml(week, d, target, bal, { regen }) {
-  const day = week.days[d];
-  if (adjustFor === d) return adjustHtml(day, d, target, bal);
-  if (regenFor === d) {
-    return `<div class="adjust-panel">
-      <p class="note">Nya rätter från ${regenText(d)} och resten av veckan. Det du redan har ätit och det du har skrivit in ligger kvar.</p>
-      <div class="btn-row">
-        <button class="btn-secondary" type="button" data-act="regen-no" data-day="${d}">Avbryt</button>
-        <button class="btn-primary" type="button" data-act="regen-yes" data-day="${d}">Nytt förslag</button>
-      </div></div>`;
-  }
-  const adj = meals.adjustOf(day);
-  const open = menuFor === d;
-  return `<div class="day-menu">
-    <button class="icon-btn menu-btn" type="button" data-act="menu" data-day="${d}" aria-expanded="${open}" aria-label="Fler val för dagen">⋯</button>
-    ${open ? `<div class="menu-list" role="group" aria-label="Fler val för dagen">
-      <button class="btn-secondary" type="button" data-act="adjust-open" data-day="${d}">Justera kalorierna${adj ? ` (${signed(adj)})` : ""}</button>
-      ${regen ? `<button class="btn-secondary" type="button" data-act="regen" data-day="${d}">Nytt förslag</button>` : ""}
-    </div>` : ""}
-  </div>`;
-}
-const regenText = (d) => ["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"][d];
-
-// "Klarmarkera dagen" (today): after that the app changes nothing in the day by itself; you still can.
-function doneHtml(day, d) {
-  return meals.isDone(day)
-    ? `<div class="day-done"><span class="done-mark">✓ Dagen är klar</span>
-        <button class="link-btn" type="button" data-act="day-open" data-day="${d}">Öppna igen</button></div>`
-    : `<button class="btn-secondary day-done-btn" type="button" data-act="day-done" data-day="${d}">Klarmarkera dagen</button>`;
-}
-
-// One day's meals. `bal` (optional) is the week's balance. `planOnly`: next week, planned but not started.
-// `regen`: the ⋯ menu offers a new suggestion from this day. `canFinish`: the day can be marked done (today).
-export function dayHtml(week, d, target, bal = null, { planOnly = false, regen = true, canFinish = false } = {}) {
+// One day's meals, top-ups and extras, with the day's total.
+export function dayHtml(week, d, target, { isToday = false } = {}) {
   const day = week.days[d];
   const goal = meals.dayTarget(day, target);
   const t = meals.dayTotals(day);
-  const over = meals.dayOver(week, d);
-  return `<div class="meals">${day.meals.map((m, i) => mealHtml(week, d, m, i, planOnly)).join("")}${topupsHtml(week, d, target)}</div>
-    <div class="day-foot">
-      <p class="note day-total">${t.kcal} av ${goal.kcal} kcal · ${t.protein} av ${goal.protein} g protein</p>
-      ${over ? "" : menuHtml(week, d, target, bal, { regen })}
-    </div>
-    ${canFinish ? doneHtml(day, d) : ""}`;
+  const short = isToday ? meals.proteinShort(day, target) : 0;
+  const snacks = meals.snacksOf(day).map((x, i) => `<div class="snack-row"><span class="meal-slot">Extra</span>
+      <span class="meal-name">${esc(x.name)}</span><span class="meal-kcal">${Math.round(x.kcal)} kcal</span>
+      <button class="icon-btn" type="button" data-act="snack-remove" data-day="${d}" data-i="${i}" aria-label="Ta bort ${esc(x.name)}">✕</button></div>`).join("");
+  return `<div class="meals">${day.meals.map((m) => mealHtml(week, d, m)).join("")}${meals.extrasInfo(day).map((e, k) => topupRowHtml(week, d, e, k)).join("")}${snacks}</div>
+    <button class="link-btn" type="button" data-act="sheet" data-day="${d}" data-slot="${EXTRA}" aria-haspopup="dialog">+ Åt något extra</button>
+    ${short >= PROTEIN_HINT ? `<div class="topup-more"><span class="note">${short} g protein kvar</span>
+      <button class="link-btn" type="button" data-act="add-shake" data-day="${d}">+ Proteinshake</button></div>` : ""}
+    <p class="note day-total">${t.kcal} av ${goal.kcal} kcal · ${t.protein} av ${goal.protein} g protein</p>`;
 }
 
 // Wires the meal rows inside `el` for the week starting `start` (a date, or a function giving it when the
 // view can switch weeks). `rerender()` draws the view again.
 export function bindMeals(el, { start, target, rerender, failed }) {
   closePanels();
-  let salt = 0;
   const startOf = typeof start === "function" ? start : () => start;
   const week = () => mealplan.weekMeals(startOf(), target);
   const save = (next, focusSel) => {
@@ -392,6 +328,44 @@ export function bindMeals(el, { start, target, rerender, failed }) {
     if (focusSel) el.querySelector(focusSel)?.focus();
     return ok;
   };
+
+  // --- The sheet lives inside `el`, so its buttons and form are handled below like the rest.
+  const sheet = () => el.querySelector("dialog.sheet");
+  const mealAt = (day, slot) => week().days[+day].meals.find((x) => x.slot === slot);
+  function openSheet(day, slot) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "food-dialog sheet";
+    const title = slot === EXTRA ? "Vad åt du extra?" : `Vad blev det till ${meals.slotLabel(slot).toLowerCase()}?`;
+    dialog.setAttribute("aria-label", title);
+    dialog.innerHTML = `<header class="dish-picker-header"><h2>${title}</h2>
+      <button type="button" class="btn-secondary" data-act="sheet-close">Stäng</button></header>
+      <div class="sheet-body">${quickHtml(day, slot, mealAt(day, slot))}</div>`;
+    dialog.addEventListener("close", () => { dialog.remove(); customRows = []; }, { once: true });
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); }); // a tap beside it
+    el.append(dialog);
+    dialog.showModal();
+  }
+  function showExact(day, slot) {
+    const cur = mealAt(day, slot)?.custom;
+    customRows = Array.isArray(cur?.rows) ? cur.rows.filter(validRow).map((r) => ({ ...r })) : [];
+    foodsState = foods.isLoaded() ? "ready" : "loading";
+    const box = sheet().querySelector(".sheet-body");
+    box.innerHTML = customForm(day, slot, cur ?? null);
+    box.querySelector("#c-search")?.focus();
+    if (foodsState !== "loading") return;
+    foods.load().then(() => "ready", () => "failed").then((state) => {
+      foodsState = state;
+      const calc = box.querySelector("#c-calc");
+      if (calc) calc.innerHTML = calcHtml();
+    });
+  }
+  // Stores what you ate and closes the sheet (drawing the view again removes it).
+  function log(day, slot, entry) {
+    const next = slot === EXTRA ? meals.addSnack(week(), +day, entry) : meals.setCustom(week(), +day, slot, entry);
+    openMeals.delete(`${day}:${slot}`);
+    sheet()?.close();
+    save(next, `[data-act="sheet"][data-day="${day}"][data-slot="${slot}"]`);
+  }
 
   function recalc() {
     const total = el.querySelector("#c-total");
@@ -446,6 +420,9 @@ export function bindMeals(el, { start, target, rerender, failed }) {
 
   el.addEventListener("toggle", (e) => {
     const det = e.target;
+    if (det instanceof HTMLDetailsElement && det.dataset.amounts) {
+      if (det.open) amountsOpen.add(det.dataset.amounts); else amountsOpen.delete(det.dataset.amounts);
+    }
     if (!(det instanceof HTMLDetailsElement) || !det.dataset.meal) return;
     if (det.open) openMeals.add(det.dataset.meal); else openMeals.delete(det.dataset.meal);
   }, true);
@@ -486,9 +463,6 @@ export function bindMeals(el, { start, target, rerender, failed }) {
       save(meals.setTopup(week(), +sel.dataset.extraDay, k, sel.value), `#${sel.id}`);
       return;
     }
-    if (!(sel instanceof HTMLSelectElement) || sel.dataset.slot === undefined || sel.dataset.day === undefined) return;
-    mealplan.tick();
-    save(meals.changeDish(week(), +sel.dataset.day, sel.dataset.slot, sel.value), `#pick-${sel.dataset.day}-${sel.dataset.slot}`);
   });
 
   el.addEventListener("click", (e) => {
@@ -500,27 +474,41 @@ export function bindMeals(el, { start, target, rerender, failed }) {
     const day = btn.dataset.day ?? form?.dataset.day, slot = btn.dataset.slot ?? form?.dataset.slot;
     const key = `${day}:${slot}`;
     const sel = (a) => `[data-act="${a}"][data-day="${day}"]${slot ? `[data-slot="${slot}"]` : ""}`;
-    if (act === "custom-open") {
-      customFor = key;
-      addFor = null;
-      // Editing what you entered: the foods you picked come back too.
-      const cur = week().days[+day]?.meals.find((x) => x.slot === slot)?.custom;
-      customRows = Array.isArray(cur?.rows) ? cur.rows.filter(validRow).map((r) => ({ ...r })) : [];
-      foodsState = foods.isLoaded() ? "ready" : "loading";
-      rerender();
-      el.querySelector("#c-name")?.focus();
-      if (foodsState === "loading") {
-        const mine = customFor;
-        foods.load().then(() => "ready", () => "failed").then((s) => {
-          foodsState = s;
-          const box = customFor === mine && el.querySelector("#c-calc");
-          if (box) box.innerHTML = calcHtml();
-        });
-      }
+    if (act === "sheet") openSheet(day, slot);
+    else if (act === "sheet-close") sheet().close();
+    else if (act === "sheet-quick") {
+      customRows = [];
+      sheet().querySelector(".sheet-body").innerHTML = quickHtml(day, slot, mealAt(day, slot));
+    }
+    else if (act === "sheet-exact") showExact(day, slot);
+    else if (act === "quick-pick") log(day, slot, { ...picks[+btn.dataset.i] });
+    else if (act === "quick-size") {
+      const [label, kcal, protein] = SIZES[kindOf(slot)][+btn.dataset.i];
+      const name = sheet().querySelector("#q-name").value.trim();
+      log(day, slot, name ? { name, kcal, protein } : { name: slot === EXTRA ? `${label} mellanmål` : `${label} måltid`, kcal, protein, unnamed: true });
+    }
+    else if (act === "snack-remove") save(meals.removeSnack(week(), +day, +btn.dataset.i), `[data-act="sheet"][data-day="${day}"][data-slot="${EXTRA}"]`);
+    else if (act === "add-shake") {
+      const shake = meals.dishOf(meals.SHAKE_ID);
+      const { kcal, protein } = shake.water ?? shake;
+      save(meals.addSnack(week(), +day, { name: "Proteinshake", kcal, protein }), `[data-act="sheet"][data-day="${day}"][data-slot="${EXTRA}"]`);
+    }
+    else if (act === "pick-dish") {
+      const current = week().days[+day];
+      const meal = mealAt(day, slot);
+      openPicker({
+        title: "Byt rätt", note: meals.slotLabel(slot), groups: dishGroups(offeredDishes(current, meal)), current: meal.dish,
+        save: (id) => {
+          const next = meals.changeDish(week(), +day, slot, id);
+          if (!next || !mealplan.saveWeek(next)) return null;
+          return () => { rerender(); el.querySelector(sel("pick-dish"))?.focus({ preventScroll: true }); };
+        },
+      });
     }
     else if (act === "calc-add" || act === "calc-own") {
       const pick = (food) => {
         if (!food) return;
+        if (!customRows.length) el.querySelector("#c-name").value = ""; // a name from before belongs to something else
         customRows.push(newRow(food));
         el.querySelector("#c-rows").innerHTML = calcRowsHtml();
         el.querySelector("#c-results").innerHTML = "";
@@ -538,11 +526,12 @@ export function bindMeals(el, { start, target, rerender, failed }) {
       recalc();
       el.querySelector("#c-search")?.focus();
     }
-    else if (act === "custom-cancel") { customFor = null; customRows = []; rerender(); el.querySelector(`[data-meal="${key}"] > summary`)?.focus(); }
-    else if (act === "custom-undo") { openMeals.add(key); save(meals.setCustom(week(), +day, slot, null), sel("skip")); }
-    else if (act === "skip") { openMeals.add(key); addFor = null; save(meals.setSkip(week(), +day, slot, true), sel("skip-undo")); }
-    else if (act === "skip-undo") { openMeals.add(key); save(meals.setSkip(week(), +day, slot, false), sel("skip")); }
-    else if (act === "more-protein") { openMeals.add(key); save(meals.moreProtein(week(), +day, slot), `${sel("more-protein")}, ${sel("skip")}`); }
+    else if (act === "undo") {
+      sheet()?.close();
+      const skipped = meals.isSkipped(mealAt(day, slot));
+      save(skipped ? meals.setSkip(week(), +day, slot, false) : meals.setCustom(week(), +day, slot, null), sel("sheet"));
+    }
+    else if (act === "skip") { sheet()?.close(); openMeals.delete(key); addFor = null; save(meals.setSkip(week(), +day, slot, true), sel("sheet")); }
     else if (act === "add-open") { swapIndex = null; addFor = key; openMeals.add(key); rerender(); el.querySelector("#a-search")?.focus(); }
     else if (act === "add-close") { addFor = null; rerender(); el.querySelector(sel("add-open"))?.focus(); }
     else if (act === "add-pick" || act === "add-own") {
@@ -633,32 +622,11 @@ export function bindMeals(el, { start, target, rerender, failed }) {
       const ing = +btn.dataset.ing, dir = +btn.dataset.dir;
       save(meals.tweakIngredient(week(), +day, slot, ing, dir), `[data-act="tweak"][data-day="${day}"][data-slot="${slot}"][data-ing="${ing}"][data-dir="${dir}"]:not(:disabled)`);
     }
-    else if (act === "reset") save(meals.resetMeal(week(), +day, slot), sel("skip"));
+    else if (act === "reset") save(meals.resetMeal(week(), +day, slot), `[data-meal="${key}"] > summary`);
     else if (act === "topup-step") {
       const k = btn.dataset.row;
       openMeals.add(`${day}:extra${k}`);
       save(meals.stepTopup(week(), +day, +k, +btn.dataset.dir), `[data-act="topup-step"][data-day="${day}"][data-row="${k}"][data-dir="${btn.dataset.dir}"]:not(:disabled)`);
-    }
-    else if (act === "topup-add") {
-      openMeals.add(`${day}:extra1`);
-      save(meals.addTopup(week(), +day), `#extra-${day}-1`);
-    }
-    else if (act === "day-done") save(meals.setDone(week(), +day, true), `[data-act="day-open"][data-day="${day}"]`);
-    else if (act === "day-open") save(meals.setDone(week(), +day, false), `[data-act="day-done"][data-day="${day}"]`);
-    else if (act === "menu") { menuFor = menuFor === +day ? null : +day; rerender(); el.querySelector(`[data-act="menu"][data-day="${day}"]`)?.focus(); }
-    else if (act === "adjust-open") { adjustFor = +day; menuFor = null; rerender(); el.querySelector(`[data-act="adjust"][data-day="${day}"]:not(:disabled)`)?.focus(); }
-    else if (act === "adjust-close") { adjustFor = null; rerender(); el.querySelector(`[data-act="menu"][data-day="${day}"]`)?.focus(); }
-    else if (act === "adjust-auto") save(meals.setAdjust(week(), +day, 0, { auto: true }), `[data-act="adjust-close"][data-day="${day}"]`);
-    else if (act === "adjust") {
-      const k = btn.dataset.key;
-      save(meals.setAdjust(week(), +day, Number(btn.dataset.kcal)), `[data-act="adjust"][data-day="${day}"][data-key="${k}"]:not(:disabled)`);
-      if (!el.contains(document.activeElement)) el.querySelector(`[data-act="adjust-close"][data-day="${day}"]`)?.focus();
-    }
-    else if (act === "regen") { regenFor = +day; menuFor = null; rerender(); el.querySelector(`[data-act="regen-yes"][data-day="${day}"]`)?.focus(); }
-    else if (act === "regen-no") { regenFor = null; rerender(); el.querySelector(`[data-act="menu"][data-day="${day}"]`)?.focus(); }
-    else if (act === "regen-yes") {
-      regenFor = null;
-      save(meals.regenerateFrom(week(), +day, ++salt + 1), `[data-act="menu"][data-day="${day}"]`);
     }
   });
 
@@ -684,10 +652,7 @@ export function bindMeals(el, { start, target, rerender, failed }) {
     if (bad) { form.querySelector(`#c-${bad}`).focus(); return; }
     const { day, slot } = form.dataset;
     if (customRows.length) values.rows = customRows.map((r) => ({ nummer: r.nummer, amount: r.amount, unit: r.unit, ...(Number.isFinite(r.abv) ? { abv: r.abv } : {}) }));
-    customRows = [];
     mealplan.tick();
-    customFor = null;
-    openMeals.add(`${day}:${slot}`);
-    save(meals.setCustom(week(), +day, slot, values), `[data-act="custom-undo"][data-day="${day}"][data-slot="${slot}"]`);
+    log(day, slot, values);
   });
 }

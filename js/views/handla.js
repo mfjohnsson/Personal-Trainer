@@ -7,12 +7,12 @@ import { gramsOf } from "../foods.js";
 import * as mealplan from "../mealplan.js";
 import { todayIso, storageErrorHtml } from "./training.js";
 import { esc } from "../html.js";
-import { weekView } from "./mealui.js";
 
 export const title = "Inköpslista";
 
 const CATEGORY_ORDER = ["Kött och fisk", "Mejeri och ägg", "Frukt och grönt", "Bröd och spannmål", "Skafferi"];
 const KEEP_WEEKS = 8;
+const weekView = { next: false }; // this week or next, kept while the app runs
 const nf = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 1 });
 
 // What you buy, not how it is eaten: "Ägg kokt" and "Ägg rått" are both eggs, "Lax stekt m. salt" is salmon.
@@ -78,7 +78,7 @@ export function mount(el) {
   const today = todayIso();
   const thisStart = mealplan.weekStart(today);
   const todayIdx = Math.min(Math.max(plan.dayIndex(thisStart, today), 0), 6);
-  // This week or next (chosen here or in Kost); each week keeps its own ticks.
+  // This week or next (chosen here); each week keeps its own ticks.
   let start = weekView.next ? mealplan.nextWeekStart(thisStart) : thisStart;
 
   const stored = () => get("shopping")?.[start] ?? {};
@@ -117,7 +117,7 @@ export function mount(el) {
           <button type="button" data-from="0" aria-pressed="${from === 0}">Hela veckan</button>
           <button type="button" data-from="${todayIdx}" aria-pressed="${from === todayIdx && todayIdx !== 0}"${todayIdx === 0 ? " disabled" : ""}>Från idag</button>
         </div>`}
-        <p class="note">Ändrar du en måltid uppdateras listan. Mängderna är avrundade.</p>
+        <p class="note">Familjens middag ingår inte. Mängderna är avrundade.</p>
         ${done ? `<button class="btn-secondary wide" type="button" data-act="clear">Avmarkera alla</button>` : ""}
         ${storageErrorHtml}
       </section>${sections || `<section class="card"><p class="empty">Inget att handla.</p></section>`}</div>`;

@@ -2,6 +2,7 @@
 // "pass done" and the daily minimum.
 import { get, set, setMany } from "../store.js";
 import * as plan from "../plan.js";
+import { openPicker } from "./picker.js";
 
 // Today's date; on localhost ?datum= overrides it (see clock.js).
 export { todayIso } from "../clock.js";
@@ -80,8 +81,6 @@ export function minimumHtml(date) {
 }
 
 // --- One pass ---
-const swapping = new Set(); // "day:exercise" whose picker is open
-
 export function passHtml(week, day, shownOn) {
   const pass = week.plan[day];
   const slots = plan.passType(pass.type).slots;
@@ -93,17 +92,11 @@ export function passHtml(week, day, shownOn) {
         <span>${ex.sets === 1 ? "Klar" : "Set " + (s + 1)}</span></label>`;
     }).join("");
     const slot = slots[e];
-    const open = swapping.has(`${day}:${e}`);
     const canSwap = slot.options.length > 1;
-    const picker = open
-      ? `<select class="pick" data-pass="${day}" data-ex="${e}" aria-label="Byt övning: ${slot.label}">
-          ${slot.options.map((o) => `<option value="${o.id}"${o.id === ex.id ? " selected" : ""}>${o.name}</option>`).join("")}
-        </select>`
-      : `<span class="ex-name">${ex.name}</span>`;
     return `<div class="exercise">
       <div class="ex-slot">${slot.label}</div>
-      <div class="ex-head">${picker}<span class="ex-reps">${ex.sets > 1 ? ex.sets + " × " : ""}${ex.reps}</span>
-        ${canSwap ? `<button type="button" class="link-btn" data-swap="${day}:${e}" aria-expanded="${open}">${open ? "Stäng" : "Byt"}</button>` : ""}</div>
+      <div class="ex-head"><span class="ex-name">${ex.name}</span><span class="ex-reps">${ex.sets > 1 ? ex.sets + " × " : ""}${ex.reps}</span>
+        ${canSwap ? `<button type="button" class="link-btn" data-swap="${day}:${e}" aria-haspopup="dialog" aria-label="Byt övning: ${slot.label}">Byt</button>` : ""}</div>
       ${ex.note ? `<p class="note">${ex.note}</p>` : ""}
       <div class="sets">${boxes}</div>
     </div>`;
@@ -121,24 +114,16 @@ export function bindSets(el, { getWeek, setWeek, rerender, todayIdx, onPassDone 
 
   el.addEventListener("change", (e) => {
     const input = e.target;
-    let next, focusSel;
-    if (input instanceof HTMLSelectElement && input.dataset.pass) {
-      next = changeChoice(getWeek(), +input.dataset.pass, +input.dataset.ex, input.value);
-      swapping.delete(`${input.dataset.pass}:${input.dataset.ex}`);
-      focusSel = `[data-swap="${input.dataset.pass}:${input.dataset.ex}"]`;
-    } else if (input instanceof HTMLInputElement && input.dataset.key) {
-      next = toggleSet(getWeek(), input.dataset.key, input.checked, todayIdx);
-      focusSel = `input[data-key="${input.dataset.key}"]`;
-    } else return;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.key) return;
+    const next = toggleSet(getWeek(), input.dataset.key, input.checked, todayIdx);
     if (!next) {
-      if (input instanceof HTMLInputElement) input.checked = !input.checked;
-      else rerender();
+      input.checked = !input.checked;
       failed();
       return;
     }
     setWeek(next);
     rerender();
-    el.querySelector(focusSel)?.focus();
+    el.querySelector(`input[data-key="${input.dataset.key}"]`)?.focus();
   });
 
   el.addEventListener("click", (e) => {
@@ -146,10 +131,19 @@ export function bindSets(el, { getWeek, setWeek, rerender, todayIdx, onPassDone 
     if (!btn) return;
     const d = btn.dataset;
     if (d.swap) {
-      if (swapping.has(d.swap)) swapping.delete(d.swap); else swapping.add(d.swap);
-      rerender();
-      const [p, x] = d.swap.split(":");
-      el.querySelector(swapping.has(d.swap) ? `select[data-pass="${p}"][data-ex="${x}"]` : `[data-swap="${d.swap}"]`)?.focus();
+      const [day, x] = d.swap.split(":").map(Number);
+      const pass = getWeek().plan[day];
+      const slot = plan.passType(pass.type).slots[x];
+      openPicker({
+        title: "Byt övning", note: slot.label, current: pass.exercises[x].id,
+        groups: [[slot.label, slot.options.map((o) => ({ id: o.id, name: o.name, hint: `${o.sets > 1 ? o.sets + " × " : ""}${o.reps}` }))]],
+        save: (id) => {
+          const next = changeChoice(getWeek(), day, x, id);
+          if (!next) return null;
+          setWeek(next);
+          return () => { rerender(); el.querySelector(`[data-swap="${d.swap}"]`)?.focus({ preventScroll: true }); };
+        },
+      });
     } else if (d.done !== undefined || d.undone !== undefined) {
       const isDone = d.done !== undefined;
       const day = Number(isDone ? d.done : d.undone);
