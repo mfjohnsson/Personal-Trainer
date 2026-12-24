@@ -3,10 +3,10 @@ Utkast – Mart bekräftar
 Uppdaterad: 2026-12-24
 
 ## Läge
-Kosten är förenklad i grenen `forenklad-kost`: fast meny (samma frukost, två luncher, Familjens middag), fasta mängder och avvikelser på två tryck via "Annat". Träningen har en lista med 7–12 övningar att välja på per kategori. Väntar på att Mart godkänner PR:en.
+Kosten är förenklad och ligger på main: fast meny (samma frukost, två luncher, Familjens middag), fasta mängder och avvikelser på två tryck via "Annat". Träningen har en lista med 7–12 övningar att välja på per kategori.
 
 ## Nästa steg
-Mart godkänner PR:en.
+?
 
 ## Att fixa
 - [ ]
