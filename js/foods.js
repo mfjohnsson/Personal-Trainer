@@ -200,14 +200,65 @@ const firstMatch = (table, name, fallback) => table.find(([re]) => re.test(name)
 const COUNTED = [[/^(?:ägg|hönsägg)(?![\p{L}])/iu, 60], [/^banan(?![\p{L}])/iu, 120], [/^(äpple|päron|apelsin)(?![\p{L}])/iu, 150]];
 export const pieceGrams = (name) => COUNTED.find(([re]) => re.test(String(name ?? "").trim()))?.[1] ?? null;
 
-// Liquids you pour rather than weigh. Drinks (beer, wine, soda, juice) go by the centilitre, starting at a
-// glass or bottle; milk, water, coffee and the like by the decilitre. The first word must be the liquid
-// itself, so "Mjölkchoklad", "Kaffegrädde" and "Vattenmelon" are weighed.
-const DL_LIQUID = /^(mjölk|lättmjölk|mellanmjölk|standardmjölk|mjölkdryck|filmjölk|fil|kefir|kärnmjölk|havredryck|sojadryck|mandeldryck|risdryck|vatten|kaffe|te|saft|buljong|smoothie|drickyoghurt|proteindryck|blåbärssoppa|nyponsoppa)(?![\p{L}])/iu;
+// Liquids you pour rather than weigh: by the decilitre. Beer, wine and spirits go by the centilitre,
+// starting at a glass or bottle. The first word must be the liquid itself, so "Mjölkchoklad" and
+// "Vattenmelon" are weighed.
+const DL_LIQUID = /^(mjölk|lättmjölk|mellanmjölk|standardmjölk|mjölkdryck|filmjölk|fil|kefir|kärnmjölk|havredryck|sojadryck|mandeldryck|risdryck|kokosmjölk|vatten|kaffe|te|saft|juice|\p{L}+juice|buljong|smoothie|drickyoghurt|proteindryck|blåbärssoppa|nyponsoppa)(?![\p{L}])/iu;
+const SOFT_DRINK = /^(läsk|cider alkoholfri|energidryck|sportdryck)(?![\p{L}])/iu;
+export const isLiquid = (name) => DL_LIQUID.test(name) || SOFT_DRINK.test(name);
+const isMilky = /^(mjölk|lätt|mellan|standard|fil|kefir|kärn|drickyoghurt)/i;
+
+// What you measure other food in: [name, unit, grams per unit, except?]. Meat, fish and leafy or chopped
+// vegetables are not here: they are weighed in grams. Weights are estimates. "Knäckebröd" before "bröd".
+const word = (alternatives) => new RegExp(`^(?:${alternatives})(?!\\p{L})`, "iu");
+const HOUSE = [
+  [word("proteinpulver"), "dl", 35],
+  [word("havregryn|rågflingor|müsli|musli|granola"), "dl", 40],
+  [word("\\p{L}*mjöl"), "dl", 60],
+  [word("kvarg|\\p{L}*yoghurt|turkisk yoghurt|grekisk yoghurt"), "dl", 103],
+  [/^keso(?!\p{L})|cottage cheese/iu, "dl", 95],
+  [word("\\p{L}*grädde|gräddfil|crème fraiche|creme fraiche"), "dl", 100],
+  [/^(krossade|passerade) tomater|^tomat\p{L}* (krossa|passer)/iu, "dl", 100],
+  [word("\\p{L}*bönor|vita bönor|svarta bönor|kikärter|kikärtor|linser|röda linser"), "dl", 75, /gröna|haricot|skär|bryt/i],
+  [word("majs|majskorn|ärter|ärtor|gröna ärter|gröna ärtor"), "dl", 62, /kolv/i],
+  [word("hallon"), "dl", 50],
+  [word("bär|blåbär|jordgubbar|lingon|vinbär|björnbär"), "dl", 60],
+  [word("\\p{L}*nötter|mandel|mandlar"), "dl", 60],
+  [word("jordnötssmör"), "msk", 16],
+  [word("(?!kolja)\\p{L}*olja|smör|margarin|matfett"), "msk", 14],
+  [word("soja(?!-)|sojasås|\\p{L}*vinäger|ketchup|senap|majonnäs|dressing|pesto|ättika"), "msk", 15],
+  [word("honung|sirap|sylt|\\p{L}+sylt"), "msk", 20],
+  [word("potatis"), "st", 80, /mos|pommes|frit|stekt|gratäng|chips|bakad|sallad|pulver/i],
+  [word("sötpotatis"), "st", 250, /mos|pommes|frit|chips/i],
+  [word("morot|morötter"), "st", 80, /riv|juice/i],
+  [word("tomat|tomater"), "st", 120, /krossa|passer|puré|torkad|körsbär|konserv|ketchup|sås|soppa/i],
+  [word("zucchini"), "st", 250, /friterad/i],
+  [word("paprika"), "st", 150, /krydda|pulver|inlagd|konserv/i],
+  [word("lök|gul lök|rödlök"), "st", 100, /rostad|friterad|pulver/i],
+  [word("avokado"), "st", 150, /olja/i],
+  [word("frukt"), "st", 150, /sallad|kräm|soppa/i],
+  [word("knäckebröd"), "skivor", 13],
+  [word("hamburgerbröd|korvbröd"), "st", 50],
+  [word("bröd|\\p{L}+bröd"), "skivor", 30, /smul|krutong|pudding|deg/i],
+];
+// Rice, pasta and other grains by the decilitre, dry or cooked: [name, cooked, dry]. A name that says
+// neither counts as cooked when it is only the grain ("Fullkornsris"); a dish ("Pasta carbonara") is weighed.
+const GRAINS = [[word("ris|(?:fullkorns|jasmin|basmati|rå|vild|långkorns|svart)ris"), 80, 85], [word("pasta|\\p{L}+pasta|makaroner"), 60, 38], [word("quinoa|bulgur|couscous|matvete|havreris|matkorn"), 78, 75]];
+// Prepared or dried food is weighed, even when its name starts with something measured.
+const WEIGHED = /stekt|friterad|stuvad|gratäng|lasagne|ostkaka|snacks|kakaobönor|blodbröd|syltad|torkad(?!e kokta)|(^|\s)m\. (glass|sås)/i;
+function houseMeasure(name) {
+  if (WEIGHED.test(name)) return null;
+  const row = HOUSE.find(([re, , , except]) => re.test(name) && !except?.test(name));
+  if (row) return { unit: row[1], gpu: row[2], amount: row[1] === "dl" && row[2] > 90 ? 2 : 1 };
+  const grain = GRAINS.find(([re]) => re.test(name));
+  if (!grain) return null;
+  if (/okokt|torr|(^|\s)rå(\s|$)/i.test(name)) return { unit: "dl", gpu: grain[2], amount: 1 };
+  return /kokt|tillaga/i.test(name) || !/\s/.test(name) ? { unit: "dl", gpu: grain[1], amount: 2 } : null;
+}
 
 // How a food added to a meal is measured: { unit, gpu (grams per unit), amount (to start from), step? (for
 // + and −: one more glass or bottle) }, or null
-// for grams. Eggs and whole fruit are counted.
+// for grams.
 // Food you eat a whole one or a plate of: grams for that, or null. Estimates.
 const SERVINGS = [[/^pizza/i, 400], [/^hamburgare.*m\. bröd/i, 200], [/^kebabtallrik/i, 500], [/^kebab m\. bröd/i, 400],
   [/^(lasagne|moussaka)/i, 350], [/^smörgåstårta/i, 250], [/^sushi/i, 300], [/gryta|gratäng|soppa/i, 350]];
@@ -216,16 +267,22 @@ export const servingGrams = (food) => SERVINGS.find(([re]) => re.test(food?.name
 export function measureOf(food) {
   const name = String(food?.name ?? "").trim();
   const per = pieceGrams(name);
-  if (per) return { unit: "st", gpu: per, amount: 1 };
-  if (isDrink({ name })) { const size = drinkSize({ name }); return { unit: "cl", gpu: 10, amount: size, step: size }; }
-  if (DL_LIQUID.test(name)) return { unit: "dl", gpu: /^(mjölk|lätt|mellan|standard|fil|kefir|kärn|drickyoghurt)/i.test(name) ? 103 : 100, amount: 2 };
-  return null;
+  if (per && !/torkad|friterad/i.test(name)) return { unit: "st", gpu: per, amount: 1 };
+  if (isDrink({ name }) && !DL_LIQUID.test(name) && !SOFT_DRINK.test(name)) { const size = drinkSize({ name }); return { unit: "cl", gpu: 10, amount: size, step: size }; }
+  if (DL_LIQUID.test(name) || SOFT_DRINK.test(name)) return { unit: "dl", gpu: isMilky.test(name) ? 103 : 100, amount: 2 };
+  return houseMeasure(name);
+}
+
+// A weighed amount in the food's own measure: { unit, amount, gpu }, or null when grams are right.
+export function toMeasure(grams, name) {
+  const m = measureOf({ name });
+  return m && m.unit !== "cl" ? { unit: m.unit, amount: grams / m.gpu, gpu: m.gpu } : null;
 }
 
 export function gramsOf(amount, unit, name) {
   if (unit === "g") return { grams: amount, estimated: false };
   const measure = measureOf({ name });
-  const per = unit === measure?.unit ? measure.gpu : unit === "cl" ? 10
+  const per = unit === measure?.unit ? measure.gpu : unit === "cl" ? 10 : unit === "msk" ? 15
     : unit === "dl" ? firstMatch(DL_G, name, 100) : unit === "skivor" ? firstMatch(SLICE_G, name, 35) : firstMatch(PIECE_G, name, 100);
   return { grams: amount * per, estimated: true };
 }

@@ -1,4 +1,4 @@
-const CACHE = "traningskost-shell-v66";
+const CACHE = "traningskost-shell-v67";
 const SHELL = [
   "./",
   "index.html",

@@ -3,7 +3,7 @@
 import { get, set } from "../store.js";
 import * as plan from "../plan.js";
 import * as meals from "../meals.js";
-import { gramsOf } from "../foods.js";
+import { gramsOf, isLiquid } from "../foods.js";
 import * as mealplan from "../mealplan.js";
 import { todayIso, storageErrorHtml } from "./training.js";
 import { esc } from "../html.js";
@@ -25,11 +25,16 @@ const YIELD = [[/pasta|spaghetti|makaroner/i, 2.3], [/ris$/i, 2.6], [/quinoa/i, 
   [/nöt|hamburgare|färs|biff|entrecôte|kyckling|kalkon|fläsk/i, 0.75], [/lax|torsk|fisk|makrill/i, 0.8]];
 const yieldOf = (name) => YIELD.find(([re]) => re.test(name))?.[1] ?? 1;
 
+// The recipes measure in dl, spoons and pieces; in the shop most things go by weight. Liquids stay in dl,
+// and eggs, fruit, tomatoes and slices of bread as they are counted.
+const byWeight = (r) => (["dl", "msk"].includes(r.unit) && !isLiquid(r.name)) || (r.unit === "st" && /^(potatis|sötpotatis|morot|morötter|zucchini)/i.test(r.name))
+  ? { ...r, unit: "g", amount: gramsOf(r.amount, r.unit, r.name).grams } : r;
+
 // Rows { name, unit, amount, category } -> one item per thing to buy. Same unit: summed as is; mixed units
 // (e.g. tomatoes in pieces, grams and slices): everything in grams. Cooked grams are converted to raw.
 export function merge(rows) {
   const by = new Map();
-  for (const r of rows) {
+  for (const r of rows.map(byWeight)) {
     const name = baseName(r.name);
     const cur = by.get(name.toLowerCase()) ?? { name, rows: [] };
     cur.rows.push(r);

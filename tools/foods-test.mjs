@@ -101,9 +101,26 @@ for (const n of ["Äggula rå", "Äggnudlar kokta", "Äpplemos", "Tomat", "Kyckl
 // How added foods are measured: drinks in cl, milk and the like in dl, eggs in st, the rest in grams.
 assert.deepEqual(foods.measureOf({ name: "Öl lättöl vol. % 2,3" }), { unit: "cl", gpu: 10, amount: 33, step: 33 });
 assert.equal(foods.measureOf({ name: "Rödvin vol. % 13,5 (uppskattning)" }).amount, 15);
-assert.equal(foods.measureOf({ name: "Läsk cola" }).unit, "cl");
+assert.equal(foods.measureOf({ name: "Läsk cola" }).unit, "dl");
 assert.deepEqual(foods.measureOf({ name: "Mjölk fett 3% berikad" }), { unit: "dl", gpu: 103, amount: 2 });
 for (const n of ["Kaffe bryggt", "Te bryggt", "Vatten kranvatten", "Filmjölk fett 3%"]) assert.equal(foods.measureOf({ name: n })?.unit, "dl", n);
 assert.equal(foods.measureOf({ name: "Ägg rått" }).unit, "st");
-for (const n of ["Mjölkchoklad", "Kaffegrädde fett 12%", "Vattenmelon", "Vattenkrasse", "Kvarg naturell", "Mjölkpulver fett 1%"]) assert.equal(foods.measureOf({ name: n }), null, n);
+for (const n of ["Mjölkchoklad", "Vattenmelon", "Vattenkrasse", "Mjölkpulver fett 1%", "Kycklingfilé", "Laxfilé", "Grönsaker", "Spenat", "Gris färs tillagad u. salt", "Kolja kokt m. salt", "Potatis mos", "Pasta carbonara", "Banan torkad"]) assert.equal(foods.measureOf({ name: n }), null, n);
+for (const [name, unit] of [["Kvarg", "dl"], ["Keso", "dl"], ["Havregryn", "dl"], ["Quinoa, tillagad", "dl"], ["Fullkornsris", "dl"], ["Pasta kokt u. salt", "dl"],
+  ["Pasta okokt", "dl"], ["Krossade tomater", "dl"], ["Kidneybönor, kokta", "dl"], ["Blåbär", "dl"], ["Apelsinjuice pastöriserad drickf.", "dl"], ["Kaffegrädde fett 12%", "dl"],
+  ["Potatis kokt m. salt", "st"], ["Morötter", "st"], ["Tomat", "st"], ["Knäckebröd", "skivor"], ["Proteinbröd", "skivor"], ["Rapsolja", "msk"], ["Jordnötssmör", "msk"]]) {
+  assert.equal(foods.measureOf({ name })?.unit, unit, name);
+}
+// Every amount shown, eaten as shown, gives the protein the app says: at most 4 g off per meal.
+{
+  meals.setAnalyzer(foods.macrosOf);
+  meals.applyDishes();
+  const target = { kcal: 2185, protein: 170 };
+  for (const d of meals.DISHES.lunch.filter((x) => !x.family)) {
+    const i = meals.mealInfo(meals.changeDish(meals.generateWeek("2026-11-09", target), 0, "lunch", d.id).days[0].meals[1]);
+    const eaten = foods.macrosOf(i.ingredients.map((x) => [x.name, x.amount, x.unit]));
+    assert.ok(Math.abs(eaten.protein - i.protein) <= 4, `${d.name}: ${i.protein} g said, ${eaten.protein} g eaten`);
+    for (const x of i.ingredients) assert.equal((x.amount * 2) % 1, 0, `${x.amount} ${x.unit} ${x.name}`);
+  }
+}
 console.log("ok: measures");
