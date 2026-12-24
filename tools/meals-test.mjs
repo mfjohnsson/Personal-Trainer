@@ -105,7 +105,7 @@ const w = meals.generateWeek("2026-11-09", T);
 // --- Foods added to a meal, typed amounts, the top-up per day ---
 {
   const banana = { nummer: 1, name: "Banan", kcal: 90, protein: 1, fat: 0, carbs: 20 };
-  const quark = { nummer: 2, name: "Kvarg naturell", kcal: 60, protein: 11, fat: 0, carbs: 4 };
+  const quark = { nummer: 2, name: "Skinka", kcal: 60, protein: 11, fat: 0, carbs: 4 };
   const a1 = meals.addFood(w, 3, "frukost", banana, 120);
   const b = a1.days[3].meals[0];
   assert.equal(b.add.length, 1);
@@ -207,7 +207,7 @@ const w = meals.generateWeek("2026-11-09", T);
 // --- Per-ingredient amounts ---
 {
   const dish = meals.dishOf(w.days[4].meals[1].dish);
-  const side = dish.lines.findIndex((l) => l.part === "s");
+  const side = dish.lines.findIndex((l, i) => l.part === "s" && dish.ingredients[i][2] === "g");
   const tw = meals.tweakIngredient(w, 4, "lunch", side, -1);
   const tm = tw.days[4].meals[1];
   assert.ok(tm.tweak[side] < 1);
@@ -220,6 +220,11 @@ const w = meals.generateWeek("2026-11-09", T);
   const up = meals.tweakIngredient(tw, 4, "lunch", side, 1);
   assert.equal(amt(up), amt(tw) + 10, "10 g more");
   assert.equal(meals.tweakIngredient(w, 4, "lunch", 99, 1), null);
+  // Cooked grains step by half a decilitre, an amount you type is shown as typed.
+  const grain = dish.ingredients.findIndex((i) => i[2] === "dl");
+  const dl = (week) => meals.mealInfo(week.days[4].meals[1]).ingredients[grain].amount;
+  assert.equal(dl(meals.tweakIngredient(w, 4, "lunch", grain, 1)), dl(w) + 0.5);
+  assert.equal(dl(meals.setAmount(w, 4, "lunch", grain, 1.2)), 1.2);
 }
 
 // --- Swap a dish ---

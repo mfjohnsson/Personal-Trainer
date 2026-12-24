@@ -49,7 +49,7 @@ function customMacros() {
 
 // A stored row is only used again if it still makes sense.
 const validRow = (r) => !!r && Number.isInteger(r.nummer) && Number.isFinite(r.amount) && r.amount > 0
-  && (["portion", "g", "st", "dl"].includes(r.unit) || Number.isFinite(r.unit)) && (r.abv === undefined || Number.isFinite(r.abv));
+  && (["portion", ...meals.ADD_UNITS].includes(r.unit) || Number.isFinite(r.unit)) && (r.abv === undefined || Number.isFinite(r.abv));
 
 function newRow(f) {
   if (foods.isDrink(f)) return { nummer: f.nummer, amount: 1, unit: foods.drinkSize(f), abv: foods.abvOf(f) || undefined };
@@ -126,6 +126,17 @@ function customForm(d, slot, prev) {
 // The ingredients as one line: protein first, then the sides.
 const ingredientsText = (info) => [...info.ingredients].sort((a, b) => (a.part === b.part ? 0 : a.part === "p" ? -1 : 1))
   .filter((i) => i.amount > 0).map((i) => esc(`${amount(i)} ${i.name.toLowerCase()}`)).join(" · ");
+
+// "Quinoa, tillagad" -> "kokt quinoa", and raw weight for meat and fish: what you weigh before cooking.
+function eatText(i) {
+  const [, name, state] = i.name.match(/^(.*?), (tillaga[dt]|kokta?|torrt?)$/i) ?? [, i.name, ""];
+  const how = /^torr/i.test(state) ? "okokt " : state ? "kokt " : "";
+  return `${amount(i)} ${how}${name.toLowerCase()}${i.raw ? " (rå vikt)" : ""}`;
+}
+// What to eat, one line per ingredient, protein first.
+const eatHtml = (lines) => `<span class="eat">${lines.map((x) => `<span>${esc(x)}</span>`).join("")}</span>`;
+const eatLines = (info) => [...info.ingredients].filter((i) => i.amount > 0).sort((a, b) => (a.part === b.part ? 0 : a.part === "p" ? -1 : 1)).map(eatText);
+const numbersHtml = (x) => `<span class="meal-numbers"><b>${Math.round(x.protein)} g protein</b> · ${nf.format(Math.round(x.kcal))} kcal</span>`;
 
 // One amount you can change: − / the number (type it) / +.
 function amountRow(name, value, unit, { attrs, stepAct, inputAttr, i, canDown, canUp, actions, note = "" }) {
@@ -221,14 +232,15 @@ function mealHtml(week, d, m) {
   const body = changed
     ? `<p class="note">I stället för ${planned}.</p>
       <button class="btn-secondary" type="button" data-act="undo" ${attrs}>Tillbaka till planen</button>`
-    : `<p class="note">${meals.isFamily(m.dish) ? "En vanlig portion av det familjen äter, med lite mindre pasta, ris eller potatis." : ingredientsText(info)}</p>
+    : `${meals.isFamily(m.dish) ? `<p class="note">${esc(meals.dishOf(m.dish).stewText)}</p>` : ""}
       ${offeredDishes(week.days[d], m).length > 1 ? `<button class="btn-secondary" type="button" data-act="pick-dish" ${attrs} aria-haspopup="dialog">Byt rätt</button>` : ""}
       ${meals.isFamily(m.dish) ? "" : amountsHtml(d, m)}`;
   const badge = !changed && meals.isTouched(m) ? ` <span class="badge">Ändrad</span>` : "";
   return `<div class="meal-row"><details class="meal${meals.isSkipped(m) ? " skipped" : ""}" data-meal="${key}"${openMeals.has(key) || addFor === key ? " open" : ""}>
     <summary><span class="meal-slot">${meals.slotLabel(m.slot)}</span>
       <span class="meal-name">${meals.isSkipped(m) ? "Åt inte" : esc(info.name)}${badge}</span>
-      <span class="meal-kcal">${info.kcal} kcal</span></summary>
+      ${changed ? "" : eatHtml(meals.isFamily(m.dish) ? meals.dishOf(m.dish).portionText : eatLines(info))}
+      ${meals.isSkipped(m) ? "" : numbersHtml(info)}</summary>
     <div class="meal-body">${body}</div>
   </details>
   <button class="btn-secondary other-btn" type="button" data-act="sheet" ${attrs} aria-label="Åt något annat till ${meals.slotLabel(m.slot).toLowerCase()}" aria-haspopup="dialog">Annat</button></div>`;
@@ -288,9 +300,8 @@ function topupRowHtml(week, d, e, k) {
     </span></div>`;
   return `<details class="meal topup-row" data-meal="${key}"${openMeals.has(key) ? " open" : ""}>
     <summary><span class="meal-slot">Påfyllning${k ? " 2" : ""}</span><span class="meal-name">${esc(e.name)}</span>
-      <span class="meal-kcal">${e.kcal} kcal</span></summary>
+      ${eatHtml(eatLines(e))}${numbersHtml(e)}</summary>
     <div class="meal-body">
-      <p class="note">${ingredientsText(e)}</p>
       ${portions}
       <div class="pick-row"><label class="pick-label" for="extra-${d}-${k}">Byt påfyllning</label>${extraSelectHtml(week, d, `extra-${d}-${k}`, k)}</div>
     </div>
@@ -306,13 +317,18 @@ export function dayHtml(week, d, target, { isToday = false } = {}) {
   const t = meals.dayTotals(day);
   const short = isToday ? meals.proteinShort(day, target) : 0;
   const snacks = meals.snacksOf(day).map((x, i) => `<div class="snack-row"><span class="meal-slot">Extra</span>
-      <span class="meal-name">${esc(x.name)}</span><span class="meal-kcal">${Math.round(x.kcal)} kcal</span>
+      <span class="meal-name">${esc(x.name)}</span>${numbersHtml(x)}
       <button class="icon-btn" type="button" data-act="snack-remove" data-day="${d}" data-i="${i}" aria-label="Ta bort ${esc(x.name)}">✕</button></div>`).join("");
-  return `<div class="meals">${day.meals.map((m) => mealHtml(week, d, m)).join("")}${meals.extrasInfo(day).map((e, k) => topupRowHtml(week, d, e, k)).join("")}${snacks}</div>
-    <button class="link-btn" type="button" data-act="sheet" data-day="${d}" data-slot="${EXTRA}" aria-haspopup="dialog">+ Åt något extra</button>
-    ${short >= PROTEIN_HINT ? `<div class="topup-more"><span class="note">${short} g protein kvar</span>
-      <button class="link-btn" type="button" data-act="add-shake" data-day="${d}">+ Proteinshake</button></div>` : ""}
-    <p class="note day-total">${t.kcal} av ${goal.kcal} kcal · ${t.protein} av ${goal.protein} g protein</p>`;
+  const reached = t.protein >= goal.protein - PROTEIN_HINT;
+  return `<div class="day-goal">
+      <p><b>${t.protein} av ${goal.protein} g protein</b> · ${nf.format(t.kcal)} av ${nf.format(goal.kcal)} kcal</p>
+      <div class="goal-bar${reached ? " is-ok" : ""}" aria-hidden="true"><i style="width: ${Math.min(100, Math.round((t.protein / goal.protein) * 100))}%"></i></div>
+      ${short >= PROTEIN_HINT ? `<div class="topup-more"><span class="note">${short} g protein saknas idag.</span>
+      <button class="link-btn" type="button" data-act="add-shake" data-day="${d}">+ Shake, 1 dl pulver</button></div>`
+        : `<p class="note">${reached ? "Ät det här så når du ditt protein." : "Dagen ligger under ditt proteinmål."}</p>`}
+    </div>
+    <div class="meals">${day.meals.map((m) => mealHtml(week, d, m)).join("")}${meals.extrasInfo(day).map((e, k) => topupRowHtml(week, d, e, k)).join("")}${snacks}</div>
+    <button class="link-btn" type="button" data-act="sheet" data-day="${d}" data-slot="${EXTRA}" aria-haspopup="dialog">+ Åt något extra</button>`;
 }
 
 // Wires the meal rows inside `el` for the week starting `start` (a date, or a function giving it when the

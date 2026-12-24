@@ -5,7 +5,7 @@
 // the protein and calorie targets (sizeMain). Protein comes first: every ingredient is part of the dish's
 // protein (meat, fish, eggs...) or a side (rice, potatoes, vegetables...). When lunch can't bring enough
 // protein at a sensible size, a top-up is planned. Eating something else changes that meal and nothing more.
-import { measureOf, pieceGrams } from "./foods.js";
+import { measureOf, toMeasure } from "./foods.js";
 
 export const SLOTS = [
   { id: "frukost", label: "Frukost" },
@@ -94,7 +94,9 @@ const BASE = {
   ],
   middag: [
     // What the family eats: an estimate of an ordinary portion with a little less pasta, rice or potatoes.
-    { ...dish("familjemiddag", "Familjens middag", 700, 40, 27, 70, []), family: true },
+    { ...dish("familjemiddag", "Familjens middag", 700, 40, 27, 70, []), family: true,
+      portionText: ["150 g tillagat kött, kyckling eller fisk (1,5 handflata)", "2 dl kokt pasta eller ris, eller 2 potatisar", "Grönsaker på halva tallriken"],
+      stewText: "Är det gryta eller köttfärssås tar du ca 4 dl, och 2 dl pasta eller ris till." },
     kind("storkok", dish("middag-kyckling", "Ugnskyckling med rotfrukter och sallad", 375, 50, 9, 19, [
       g("Kycklingfilé", 200, KOTT), g("Rotfrukter", 250, GRONT), g("Sallad", 100, GRONT)])),
     kind("fisk", dish("middag-lax", "Lax i ugn med potatis och broccoli", 567, 39, 22, 47, [
@@ -136,7 +138,7 @@ function linesOf(ingredients) {
   try {
     const r = analyze(ingredients);
     if (!r?.lines || r.lines.length !== ingredients.length) return null;
-    const lines = r.lines.map((l) => ({ kcal: l.kcal, protein: l.protein, fat: l.fat, carbs: l.carbs, part: isProteinFood(l.food) ? "p" : "s" }));
+    const lines = r.lines.map((l) => ({ kcal: l.kcal, protein: l.protein, fat: l.fat, carbs: l.carbs, food: l.food?.name, part: isProteinFood(l.food) ? "p" : "s" }));
     // A dish without any protein food can't be steered by its protein: it is one part.
     return lines.some((l) => l.part === "p") ? lines : lines.map((l) => ({ ...l, part: "p" }));
   } catch { return null; }
@@ -230,11 +232,10 @@ export const isListed = (id) => listed.has(id);
 export const isRemoved = () => false;
 
 function register(slot, d, show, list = true) {
-  const ingredients = d.ingredients.map(([name, amount, unit, ...rest]) => {
-    const per = unit === "g" && pieceGrams(name);
-    return [name, per ? amount / per : amount, per ? "st" : unit, ...rest];
-  });
-  const full = { ...d, ingredients, slot, meals: mealsOf(slot, d.meals) };
+  // Amounts stored in grams are shown in the food's own measure (quark in dl, potatoes in st).
+  const own = d.ingredients.map(([name, amount, unit]) => (unit === "g" ? toMeasure(amount, name) : null));
+  const ingredients = d.ingredients.map(([name, amount, unit, ...rest], i) => (own[i] ? [name, own[i].amount, own[i].unit, ...rest] : [name, amount, unit, ...rest]));
+  const full = { ...d, ingredients, converted: own.map(Boolean), slot, meals: mealsOf(slot, d.meals) };
   if (isMain(slot)) full.kind = kindOf(full);
   full.lines = full.ingredients.length ? linesOf(full.ingredients) : null;
   if (full.water) full.water = { ...full.water, lines: linesOf(full.water.ingredients) };
@@ -323,7 +324,7 @@ export const allDishes = (group) => {
   return [...dishById.values()].filter((d) => g.slots.includes(d.slot) && listed.has(d.id) && !d.family);
 };
 
-export const UNITS = ["g", "dl", "cl", "st", "skivor"];
+export const UNITS = ["g", "dl", "cl", "msk", "st", "skivor"];
 
 // Shopping-list category of an ingredient: a known ingredient with the same name, else by keyword.
 const CATEGORY_WORDS = [
@@ -446,7 +447,7 @@ export const NORMAL_MAX = 1.35;
 const BIG_COST = 20;
 export const TWEAK_STEP = 0.25;
 export const TWEAK_MAX = 5;
-const TWEAK_UNIT_STEP = { g: 10, st: 1, skivor: 1, dl: 0.5, cl: 5 };
+const TWEAK_UNIT_STEP = { g: 10, st: 1, skivor: 1, dl: 0.5, cl: 5, msk: 1 };
 
 const sideOf = (m) => (finite(m.side) ? m.side : m.portion);
 const tweakOf = (m, i) => (Array.isArray(m.tweak) && finite(m.tweak[i]) ? m.tweak[i] : 1);
@@ -459,15 +460,24 @@ function partsOf(m, d) {
   return { p, s };
 }
 
-// Foods you added to one meal in the day view: meal.add = [{ name, nummer, amount, unit: "g" | "st" | "dl" | "cl", gpu, step?
+// Foods you added to one meal in the day view: meal.add = [{ name, nummer, amount, unit: one of ADD_UNITS, gpu, step?
 // (grams per unit), kcal, protein, fat, carbs (per 100 g) }]. They are not scaled: you set the amount.
 export const ADD_MAX = 8;
 export const addsOf = (m) => (Array.isArray(m.add) ? m.add.map((item) => {
-  const per = item.unit === "g" && pieceGrams(item.name);
-  return per ? { ...item, unit: "st", amount: item.amount * item.gpu / per, gpu: per } : item;
+  const own = item.unit === "g" ? toMeasure(item.amount * item.gpu, item.name) : null;
+  return own ? { ...item, ...own } : item;
 }) : []);
 const addMacros = (a) => { const k = (a.amount * a.gpu) / 100; return { kcal: a.kcal * k, protein: a.protein * k, fat: a.fat * k, carbs: a.carbs * k }; };
 const addsTotal = (m) => addsOf(m).reduce((t, a) => add(t, addMacros(a)), { ...ZERO });
+
+// An amount as you measure it: half decilitres, half pieces (eggs whole), whole slices and spoons, 5 g.
+// `exact` = you typed it, or it is the recipe's own number: shown as it is.
+function niceAmount(amount, unit, name, exact) {
+  if (!(amount > 0)) return 0;
+  if (exact) return Math.round(amount * (unit === "dl" ? 10 : 100)) / (unit === "dl" ? 10 : 100);
+  const step = unit === "g" ? 5 : unit === "dl" ? 0.5 : unit === "st" && !/^ägg/i.test(name) ? 0.5 : 1;
+  return Math.max(step, Math.round(amount / step) * step);
+}
 
 // Scaled numbers for one planned meal: kcal, protein and ingredient amounts.
 export function mealInfo(meal) {
@@ -488,7 +498,7 @@ export function mealInfo(meal) {
   const added = addsOf(meal).map((x) => ({
     name: x.name, unit: x.unit, category: categoryOf(x.name), added: true,
     part: isProteinFood({ name: x.name, kcal: x.kcal, protein: x.protein }) ? "p" : "s",
-    amount: x.unit === "g" ? Math.round(x.amount * q) : x.unit === "st" ? Math.round(x.amount * q * 100) / 100 : Math.round(x.amount * q * 10) / 10,
+    amount: x.unit === "g" ? Math.round(x.amount * q) : x.unit === "st" || x.unit === "msk" || x.unit === "skivor" ? Math.round(x.amount * q * 100) / 100 : Math.round(x.amount * q * 10) / 10,
   }));
   return {
     name: d.name,
@@ -498,11 +508,8 @@ export function mealInfo(meal) {
       const k = (lines ? (lines[i].part === "p" ? a : b) : a) * tweakOf(meal, i);
       return {
         name, unit, category, part: lines ? lines[i].part : "p",
-        amount: unit === "g" ? (k === 1 ? Math.round(amount * 100) / 100 : Math.round((amount * k) / 5) * 5)
-          : unit === "st" && !Number.isInteger(amount) ? Math.round(amount * k * 100) / 100
-            : unit === "dl" ? Math.round(amount * k * 10) / 10
-            : unit === "cl" ? Math.round(amount * k)
-            : Math.max(k > 0 ? 1 : 0, Math.round(amount * k)), // whole pieces: eggs and fruit
+        ...(category === KOTT && /(^|\s)rå(\s|$)/i.test(lines?.[i].food ?? "") ? { raw: true } : {}),
+        amount: niceAmount(amount * k, unit, name, tweakOf(meal, i) !== 1 || (k === 1 && !d.converted?.[i])),
       };
     }).concat(added),
   };
@@ -896,8 +903,8 @@ export function tweakIngredient(week, d, slot, ing, dir) {
 // `food` = { nummer, name, kcal, protein, fat, carbs } per 100 g. `measure` = { unit, gpu, amount } for foods
 // counted or poured (eggs in st, beer in cl, milk in dl; see foods.measureOf), or a number = grams per piece;
 // anything else is weighed in grams.
-export const ADD_STEP = { g: 10, st: 1, dl: 0.5, cl: 5 };
-export const ADD_UNITS = ["g", "st", "dl", "cl"];
+export const ADD_STEP = { g: 10, st: 1, dl: 0.5, cl: 5, msk: 1, skivor: 1 };
+export const ADD_UNITS = ["g", "st", "dl", "cl", "msk", "skivor"];
 export function replaceIngredient(week, d, slot, ing, food, amount) {
   const x = dishMeal(week, d, slot);
   const { unit = "g", gpu = 1, step } = measureOf(food) ?? {};
@@ -930,7 +937,7 @@ export function setAddAmount(week, d, slot, j, amount) {
   const list = x ? addsOf(x.m) : [];
   if (!x || !(j >= 0 && j < list.length) || !(finite(amount) && amount >= 0 && amount <= 5000)) return null;
   const unit = list[j].unit;
-  const rounded = unit === "st" ? Math.round(amount * 100) / 100 : unit === "dl" ? Math.round(amount * 10) / 10 : Math.round(amount);
+  const rounded = ["st", "msk", "skivor"].includes(unit) ? Math.round(amount * 100) / 100 : unit === "dl" ? Math.round(amount * 10) / 10 : Math.round(amount);
   const next = rounded > 0 ? list.map((a, k) => (k === j ? { ...a, amount: rounded / (x.m.ate ?? 1) } : a)) : list.filter((_, k) => k !== j);
   const { add: _a, ...rest } = x.m;
   return withMeal(week, d, x.i, { ...rest, ...(next.length ? { add: next } : {}), fixed: true });
