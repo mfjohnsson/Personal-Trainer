@@ -39,7 +39,7 @@ function rowHtml(d) {
 
 // The top-ups: this list is what you choose from per day, and what the app suggests from.
 function topupHtml() {
-  return `<div class="topup"><p class="note">Det här är din lista. Varje dag väljer du påfyllning ur den. De dagar måltiderna inte räcker till proteinmålet föreslår appen en, en annan varje dag.</p></div>`;
+  return `<div class="topup"><p class="note">När lunchen inte räcker till proteinmålet lägger appen till en påfyllning ur listan.</p></div>`;
 }
 
 // The everyday breakfast: planned every day; change it on a day when you want something else.
@@ -89,7 +89,7 @@ function listHtml(msg, undo) {
     </section>
     ${isMain && manageCategories ? categoryManager() : ""}
     <section class="card">
-      <h2><span class="dot" style="background: var(--c-midja)"></span>${g.id === "mellanmal" ? "Proteinpåfyllning" : "Används i förslag"}</h2>
+      <h2><span class="dot" style="background: var(--c-midja)"></span>${g.id === "mellanmal" ? "Proteinpåfyllning" : "Rätter att välja bland"}</h2>
       ${g.id === "mellanmal" ? topupHtml() : ""}
       ${g.id === "frukost" ? breakfastHtml() : ""}
       ${on.map(rowHtml).join("") || `<p class="empty">${off.length ? "Inga aktiva rätter i den här kategorin. Du kan slå på en rätt under Fler rätter." : "Inga rätter här ännu."}</p>`}
@@ -97,7 +97,7 @@ function listHtml(msg, undo) {
     </section>
     ${off.length ? `<details class="card more-card"${!on.length || (isMain && category !== "alla") ? " open" : ""}>
       <summary><h2><span class="dot" style="background: var(--ink-3)"></span>Fler rätter <span class="count">${off.length}</span></h2></summary>
-      <p class="note">Används inte i förslagen. Slå på en rätt så kommer den med.</p>
+      <p class="note">Visas inte när du byter rätt. Slå på en rätt så kommer den med.</p>
       ${off.map(rowHtml).join("")}
     </details>` : ""}
   </div>`;
@@ -188,9 +188,9 @@ export function mount(el) {
       </div>
       <p class="calc-total" id="totals" aria-live="polite">${totalsText()}</p>
       ${editing.showAmounts
-        ? `<p class="note">Mängderna styr bara hur mycket det är av varje ingrediens jämfört med de andra. Portionen skalas ändå efter dagens mål. Ändrar du en mängd räknar appen inte om mängderna längre.</p>
+        ? `<p class="note">Mängderna styr bara hur mycket det är av varje ingrediens jämfört med de andra. Portionen anpassas ändå efter ditt mål. Ändrar du en mängd räknar appen inte om mängderna längre.</p>
           <button class="link-btn" type="button" data-act="amounts-hide">Dölj mängder</button>`
-        : `<p class="note">Lägg bara till ingredienserna. Appen föreslår mängder och skalar portionen efter dagens mål. Justera bara om rätten ska ha mer eller mindre av något.</p>
+        : `<p class="note">Lägg bara till ingredienserna. Appen föreslår mängder och anpassar portionen efter ditt mål. Justera bara om rätten ska ha mer eller mindre av något.</p>
           ${editing.rows.length ? `<button class="link-btn" type="button" data-act="amounts-show">Justera mängder</button>` : ""}`}`
       : `<p class="note">${loadState === "failed" ? "Kunde inte läsa livsmedelsdata. Försök igen." : "Hämtar livsmedelsdata…"}</p>`;
     return `<div class="view"><section class="card">
@@ -204,10 +204,7 @@ export function mount(el) {
         ${isMain ? `<fieldset class="field radios"><legend>Passar till</legend>
           ${MEAL_CHOICES.map(([v, label]) => `<label><input type="radio" name="meals" value="${v}"${v === mealsChoice ? " checked" : ""}> ${label}</label>`).join("")}
         </fieldset>
-        <fieldset class="field radios"><legend>Sort</legend>
-          ${meals.KINDS.map((k) => `<label><input type="radio" name="kind" value="${k.id}"${k.id === (editing.kind ?? meals.guessKind({ name: editing.name, ingredients: editing.rows.map((r) => [r.name]) })) ? " checked" : ""}> ${k.label}</label>`).join("")}
-        </fieldset>
-        <p class="note">Varje vecka planeras två storkok (nötkött och kyckling), en fiskrätt och en snabb rätt.</p>` : ""}
+` : ""}
         ${body}
         <button class="btn-primary" type="submit"${loadState === "ready" ? "" : " disabled"}>Spara</button>
         <button class="btn-secondary" type="button" data-act="cancel">Avbryt</button>
@@ -270,10 +267,9 @@ export function mount(el) {
   function submit() {
     syncName();
     const choice = el.querySelector('input[name="meals"]:checked')?.value;
-    const kindChoice = el.querySelector('input[name="kind"]:checked')?.value;
     const m = totals();
     const raw = { auto: editing.auto === true, name: editing.name, ingredients: ingredientsOf(), kcal: m.kcal, protein: m.protein, fat: m.fat, carbs: m.carbs,
-      meals: choice === "both" || !choice ? meals.MAIN : [choice], kind: kindChoice ?? editing.kind };
+      meals: choice === "both" || !choice ? meals.MAIN : [choice], kind: editing.kind };
     const { values, errors } = meals.validateDish(raw, editing.slot);
     // An error about the amounts (too small, too big, missing) can only be fixed with them in view.
     const amountError = !!errors.ingredients && editing.rows.length > 0 && !errors.name;
@@ -328,7 +324,6 @@ export function mount(el) {
     if (!editing) return;
     if (t.dataset.unit !== undefined) { editing.rows[+t.dataset.unit].unit = t.value; editing.auto = false; updateTotals(); }
     else if (t.name === "meals") editing.meals = t.value === "both" ? meals.MAIN : [t.value];
-    else if (t.name === "kind") editing.kind = t.value;
   };
   // Enter in the search box must not submit the recipe form.
   el.onkeydown = (e) => {
@@ -436,7 +431,7 @@ export function mount(el) {
     } else if (act === "hide" || act === "show") {
       const name = meals.dishOf(id).name;
       if (!dishes.setVisible(id, act === "show", replace)) { msg = SAVE_ERROR; render(); return; }
-      msg = act === "show" ? `${esc(name)} används nu.` : `${esc(name)} flyttad till Fler rätter och utbytt i resten av veckan.`;
+      msg = act === "show" ? `${esc(name)} används nu.` : `${esc(name)} flyttad till Fler rätter och utbytt i planen.`;
       undo = null;
       render(`[data-act][data-id="${CSS.escape(id)}"].switch`);
     }

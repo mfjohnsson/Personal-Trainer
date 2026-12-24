@@ -1,4 +1,4 @@
-const CACHE = "traningskost-shell-v65";
+const CACHE = "traningskost-shell-v66";
 const SHELL = [
   "./",
   "index.html",
@@ -25,6 +25,7 @@ const SHELL = [
   "js/views/handla.js",
   "js/views/mealui.js",
   "js/views/ownfood.js",
+  "js/views/picker.js",
   "manifest.webmanifest",
   "icons/icon-192.png",
   "icons/icon-512.png",

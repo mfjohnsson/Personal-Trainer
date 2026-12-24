@@ -105,4 +105,13 @@ const ancient = { start: starts[0], plan: legacy.plan.map((p) => ({ ...p, exerci
 assert.equal(plan.upgradeWeek(ancient).plan.length, 7);
 assert.equal(plan.advance({ [starts[0]]: legacy }, {}, starts[1]).progress["knäböj-skivstång"]?.streak ?? 0, 0, "old weeks can be evaluated");
 
+// Every slot has a list to choose from; ids are unique, since the progression is stored per id.
+{
+  const strength = plan.CATALOG.filter((p) => !p.cardio).flatMap((p) => p.slots);
+  assert.ok(strength.every((slot) => slot.options.length >= 7));
+  const ids = plan.CATALOG.flatMap((p) => p.slots.flatMap((slot) => slot.options.map((o) => o.id)));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(strength.every((slot) => slot.options.every((o) => plan.levelOf(o, 1).reps !== o.reps)), "every exercise can step up");
+}
+
 console.log("progression: all checks passed");

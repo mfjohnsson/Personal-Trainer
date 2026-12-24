@@ -327,8 +327,6 @@ details.meal > summary::-webkit-details-marker { display: none; }
 .meal-slot { grid-column: 1 / -1; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); }
 .meal-name { font-weight: 600; min-width: 0; }
 .meal-kcal { color: var(--ink-3); font-size: 0.85rem; white-space: nowrap; font-variant-numeric: tabular-nums; align-self: center; }
-.shake-row { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 10px 0; border-top: 1px solid var(--line); }
-.shake-add { padding: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; }
 .meal-body { display: flex; flex-direction: column; gap: 8px; padding: 0 0 12px; }
 .meal-body .pick, .topup .pick { flex: none; width: 100%; }
 .topup { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
@@ -344,22 +342,15 @@ details.meal.skipped > summary .meal-kcal, details.meal.skipped > summary .meal-
 .ate-row .icon-btn { font-size: 1.2rem; color: var(--ink); }
 .ate-row .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .ate-val { min-width: 4.5em; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
-.adjust { margin-top: 8px; }
 .link-btn { align-self: flex-start; min-height: 44px; padding: 0 2px; font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--c-vikt); background: none; border: none; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .edit-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .edit-box .ate-row { gap: 6px; flex-wrap: wrap; }
 .edit-box .ate-val { min-width: 3.5em; }
 .edit-box .ate-row .btn-secondary { padding: 8px 10px; }
-.adjust > .btn-secondary { width: 100%; }
-.adjust-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.adjust-panel .ate-row { justify-content: center; }
-.adjust-panel .seg { margin-bottom: 0; }
 .day-total + .warn, .day-total ~ .btn-secondary { margin-top: 6px; }
-.regen { margin-top: 8px; }
 .meal-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px; }
 .meal-actions .btn-secondary { min-height: 44px; padding: 6px 8px; }
 .meal-actions .btn-secondary:disabled { opacity: 0.45; cursor: default; }
-details.meal.is-past > summary .meal-name, details.meal.is-past > summary .meal-kcal { color: var(--ink-3); }
 .ing-tweak .pick-label { font-weight: 400; color: var(--ink); }
 .ing-tweak .ate-val { min-width: 5em; font-weight: 600; }
 /* An ingredient's amount: − / typed number + unit / + (✕ for a food you added). */
@@ -442,17 +433,6 @@ details.meal.is-past > summary .meal-name, details.meal.is-past > summary .meal-
 .add-food { display: flex; flex-direction: column; gap: 6px; }
 .add-food input[type="search"] { min-height: 44px; padding: 8px 10px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 .pick-row { display: grid; gap: 2px; }
-.day-done-btn { width: 100%; margin-top: 10px; }
-details.day > .day-done-btn { width: calc(100% - 32px); }
-.day-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
-.done-mark { font-weight: 650; color: var(--success); }
-.day-foot { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); flex-wrap: wrap; }
-.day-foot .day-total { flex: 1; margin: 0; padding: 0; border: none; align-self: center; }
-.day-menu { display: contents; }
-.menu-btn { font-size: 1.3rem; font-weight: 700; color: var(--ink-2); }
-.menu-list { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; }
-.day-foot .adjust-panel { flex-basis: 100%; }
-.status-line { margin: 0 0 8px; font-weight: 600; color: var(--ink-2); }
 
 /* --- Dishes --- */
 .dish-row { flex-wrap: nowrap; }
@@ -508,46 +488,19 @@ details.day > .pass-btn { width: calc(100% - 32px); }
 .day-chips { margin: 4px 0 12px; }
 .day-chips .chip { gap: 2px; min-height: 48px; justify-content: center; font: inherit; font-size: 0.68rem; font-weight: 600; border: 2px solid transparent; cursor: pointer; }
 .day-chips .chip-sym { font-size: 0.85rem; font-weight: 700; }
-.day-chips .st-ok { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
-.day-chips .st-miss { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .day-chips .st-later { color: var(--ink-3); background: var(--surface); }
 .day-chips .st-today { color: var(--c-vikt); background: var(--c-vikt-soft); }
 .day-chips .chip.is-today { border-color: var(--c-vikt); }
-.day-chips .st-ok .chip-day, .day-chips .st-miss .chip-day, .day-chips .st-today .chip-day { color: inherit; }
 .day-chips .chip[aria-pressed="true"] { color: #fff; background: var(--c-vikt); border-color: var(--c-vikt); }
 .day-chips .chip[aria-pressed="true"] .chip-day { color: inherit; }
-.week-result { padding: 12px; margin-bottom: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.week-result.is-ok { border-color: var(--success); background: color-mix(in srgb, var(--success) 10%, var(--surface)); }
-.week-result.is-miss { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
-.week-result .note { margin-bottom: 0; }
-.verdict { margin: 0 0 8px; font-size: 1.15rem; font-weight: 700; }
-.verdict.ok { color: var(--success); }
-.verdict.miss { color: var(--danger); }
-.verdict-label { margin: 0 0 8px; font-size: 0.9rem; font-weight: 600; color: var(--ink-2); }
-.res-row { display: grid; grid-template-columns: 1.4em 1fr auto; align-items: center; gap: 6px; min-height: 32px; font-size: 0.95rem; }
-.res-val { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.res-ok { color: var(--success); font-weight: 700; }
-.res-miss { color: var(--danger); font-weight: 700; }
 details.card.day.is-today { border: 2px solid var(--c-vikt); }
 details.card.day.is-today > summary .day-name { color: var(--c-vikt); }
-details.card.day.is-past:not([open]) > summary .day-name, details.card.day.is-past:not([open]) > summary .day-pass { color: var(--ink-3); }
 .week-seg { margin-bottom: 12px; }
 
 /* --- Prep list (next week) --- */
-.card h3.prep-head { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); margin: 16px 0 4px; }
-details.prep { border-top: 1px solid var(--line); }
-details.prep > summary { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 10px 0; cursor: pointer; list-style: none; }
-details.prep > summary::-webkit-details-marker { display: none; }
-.prep-name { font-weight: 600; min-width: 0; }
-.prep-count { font-weight: 650; font-variant-numeric: tabular-nums; }
-.prep-days { grid-column: 1 / -1; font-size: 0.85rem; color: var(--ink-3); }
-details.prep > .note { margin: 0 0 12px; }
 .backup-note:not(:empty) { margin-top: 8px; }
 
 /* Kost: "Planera veckan" */
-.plan-btn { width: 100%; margin-top: 12px; justify-content: center; }
-.plan-day h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 1rem; }
-.plan-day .day-pass { font-size: 0.85rem; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .plan-row { display: grid; gap: 2px; margin-top: 8px; }
 .plan-row .pick { width: 100%; }
 .plan-dish-button, .dish-choice {
@@ -601,8 +554,31 @@ details.prep > .note { margin: 0 0 12px; }
 .dish-choice[aria-current] { border-color: var(--c-vikt); }
 .plan-dish-button:hover, .dish-choice:hover { border-color: var(--c-vikt); }
 .plan-fixed { font-weight: 600; color: var(--ink-2); padding: 8px 0; }
-.plan-done-end { width: 100%; margin-top: 4px; }
 details.card.day { scroll-margin-top: 12px; }
 /* Under the top-ups: protein still missing, and "+ Lägg till påfyllning". */
 .topup-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0 8px; }
-.topup-more .note { margin: 0; color: var(--danger); font-weight: 600; }
+.topup-more .note { margin: 0; font-weight: 600; }
+
+/* --- A meal and its "Annat" button side by side --- */
+.meal-row { position: relative; border-top: 1px solid var(--line); }
+.meal-row:first-child { border-top: none; }
+.meal-row > details.meal { border-top: none; }
+.meal-row > details.meal > summary { padding-right: 84px; min-height: 64px; align-content: center; }
+.other-btn { position: absolute; top: 10px; right: 0; min-height: 44px; }
+.snack-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 0 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+
+/* --- The sheet at the bottom: what you ate instead, or besides --- */
+.sheet { position: fixed; inset: auto 0 0; width: 100%; max-width: 660px; max-height: 88dvh; margin: 0 auto; overflow-y: auto;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
+.sheet h2, .dish-picker-header h2 { font-size: 1.2rem; color: var(--ink); text-transform: none; letter-spacing: 0; }
+.sheet-body { margin-top: 12px; }
+.quick-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quick-sizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.sheet .field { margin-top: 16px; }
+.quick { display: flex; flex-direction: column; justify-content: center; min-height: 56px; padding: 8px 12px; font: inherit; font-weight: 600; text-align: left;
+  color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.quick .note { font-weight: 400; }
+.quick-sizes .quick { text-align: center; }
+.sheet-foot { display: flex; justify-content: space-between; margin-top: 8px; }
+.sheet .custom-form { padding: 0; border: none; background: none; }
+.sheet .custom-form .field { margin-top: 0; }

@@ -33,13 +33,6 @@ export function nextWeekStart(start) {
 
 const allWeeks = () => (isObject(get("meals")) ? get("meals") : {});
 
-// Last week's result (meals.weekResult), or null when it was never planned or no longer resolves.
-export function lastWeekResult(start) {
-  const prev = allWeeks()[prevWeekStart(start)];
-  if (!meals.isWeek(prev) || !meals.resolves(prev)) return null;
-  return meals.weekResult(prev, 7);
-}
-
 // Stores one week; old weeks beyond KEEP_WEEKS are dropped. Returns false if storage refused.
 export function saveWeek(week) {
   const next = { ...allWeeks(), [week.start]: week };
@@ -48,8 +41,8 @@ export function saveWeek(week) {
 }
 
 // The stored week is reused while every dish still resolves. A new target (weigh-in or profile) keeps the
-// dishes and re-fits the amounts. A week stored by an older planner (four meals) keeps the days that are
-// over and plans the rest again with three meals. A week that can't be read is planned from scratch.
+// dishes and re-fits the amounts. A week stored by an older planner keeps the days that are over and plans the
+// rest again. A week that can't be read is planned from scratch.
 export function weekMeals(start, target) {
   const cur = allWeeks()[start];
   const usable = meals.isWeek(cur) && meals.resolves(cur);
@@ -63,28 +56,21 @@ export function weekMeals(start, target) {
   return week;
 }
 
-// The week evens out: what you ate over the target on earlier days is spread over the days left
-// (meals.balanceOf). Days you changed yourself and days already eaten are left alone. The views call it
-// on every render, so it follows when you log something; it only saves when a value changes. Returns
-// false if storage refused.
-export function autoAdjust(todayIso, target) {
-  const start = weekStart(todayIso);
-  const idx = plan.dayIndex(start, todayIso);
-  if (idx < 0 || idx > 6) return true;
-  const week = weekMeals(start, target);
-  const { take, days } = meals.balanceOf(week, idx);
-  let next = week;
-  for (const d of days) {
-    const day = next.days[d];
-    if (meals.adjustOf(day) === take && (take === 0 || day.adjustAuto)) continue;
-    next = meals.setAdjust(next, d, take, { auto: true }) ?? next;
+// Quick picks for "Annat" and "Åt något extra": what you logged before (latest first), then common ones.
+// Rough numbers for an ordinary portion.
+const COMMON = {
+  meal: [["Pizza", 1000, 45], ["Hamburgare och pommes", 950, 35], ["Kebabtallrik", 1000, 45], ["Tacos", 700, 35], ["Smörgåsar", 400, 20], ["Sushi", 600, 25]],
+  snack: [["Proteinbar", 200, 20], ["Frukt", 90, 1], ["Nötter", 300, 10], ["Kaffebröd", 300, 5], ["Godis", 350, 2], ["Chips", 500, 6], ["Glass", 250, 4], ["Öl 50 cl", 220, 2]],
+};
+const PICKS_MAX = 8;
+export function quickPicks(kind) {
+  const logged = Object.entries(allWeeks()).sort(([a], [b]) => b.localeCompare(a)).flatMap(([, w]) => (meals.isWeek(w) ? [...w.days].reverse() : []))
+    .flatMap((day) => (kind === "snack" ? [...meals.snacksOf(day)] : day.meals.map((m) => m.custom).filter(Boolean)).reverse());
+  const named = logged.filter((x) => x.name && !x.unnamed && !/^något (annat|extra)$/i.test(x.name));
+  const by = new Map();
+  for (const x of [...named, ...COMMON[kind].map(([name, kcal, protein]) => ({ name, kcal, protein }))]) {
+    const key = x.name.toLocaleLowerCase("sv");
+    if (!by.has(key)) by.set(key, { name: x.name, kcal: x.kcal, protein: x.protein });
   }
-  return next === week || saveWeek(next);
-}
-
-// The week's balance for the views (see meals.balanceOf), for the current week only.
-export function balance(todayIso, target) {
-  const start = weekStart(todayIso);
-  const idx = plan.dayIndex(start, todayIso);
-  return idx < 0 || idx > 6 ? null : meals.balanceOf(weekMeals(start, target), idx);
+  return [...by.values()].slice(0, PICKS_MAX);
 }

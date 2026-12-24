@@ -208,6 +208,11 @@ const DL_LIQUID = /^(mjölk|lättmjölk|mellanmjölk|standardmjölk|mjölkdryck|
 // How a food added to a meal is measured: { unit, gpu (grams per unit), amount (to start from), step? (for
 // + and −: one more glass or bottle) }, or null
 // for grams. Eggs and whole fruit are counted.
+// Food you eat a whole one or a plate of: grams for that, or null. Estimates.
+const SERVINGS = [[/^pizza/i, 400], [/^hamburgare.*m\. bröd/i, 200], [/^kebabtallrik/i, 500], [/^kebab m\. bröd/i, 400],
+  [/^(lasagne|moussaka)/i, 350], [/^smörgåstårta/i, 250], [/^sushi/i, 300], [/gryta|gratäng|soppa/i, 350]];
+export const servingGrams = (food) => SERVINGS.find(([re]) => re.test(food?.name ?? ""))?.[1] ?? null;
+
 export function measureOf(food) {
   const name = String(food?.name ?? "").trim();
   const per = pieceGrams(name);

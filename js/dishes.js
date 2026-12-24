@@ -63,7 +63,8 @@ export function init() {
 
 // Applies the change, updates planned weeks and stores both in one write. If storing fails the catalog
 // goes back to what it was. `changed` is a set of dish ids whose days are re-fitted; `replace`
-// ({ start, from }) swaps dishes that are no longer on offer out of that week from day `from` on.
+// ({ start, from, menu? }) swaps dishes that are no longer on offer out of the plan from that day on; with
+// `menu` the everyday breakfast and the lunches are put in again too.
 function commit(next, changed, replace) {
   const prev = get("dishes");
   meals.applyDishes(next);
@@ -72,10 +73,14 @@ function commit(next, changed, replace) {
   if (planned) {
     let all = planned;
     if (changed.size) all = Object.fromEntries(Object.entries(all).map(([start, w]) => [start, meals.isWeek(w) && meals.resolves(w) ? meals.refitWeek(w, changed) : w]));
-    if (replace && meals.isWeek(all[replace.start])) {
-      let w = meals.replaceHidden(all[replace.start], replace.from);
-      if (replace.breakfast) w = meals.setBreakfastFrom(w, replace.from);
-      all = { ...all, [replace.start]: w };
+    // This week from today on, and any later week already planned.
+    if (replace) {
+      all = Object.fromEntries(Object.entries(all).map(([start, w]) => {
+        if (start < replace.start || !meals.isWeek(w) || !meals.resolves(w)) return [start, w];
+        const from = start === replace.start ? replace.from : 0;
+        const next = meals.replaceHidden(w, from);
+        return [start, replace.menu ? meals.setMenuFrom(next, from) : next];
+      }));
     }
     if (all !== planned) fields.meals = all;
   }
@@ -147,6 +152,7 @@ export const offBlock = (id) => {
   const d = meals.dishOf(id);
   if (!d) return "Rätten finns inte.";
   if (id === meals.breakfastId() && meals.DISHES.frukost.length > 1) return "Det är din vardagsfrukost. Välj en annan först.";
+  if (meals.isVisible(id) && meals.lunchIds().includes(id)) return "Den är en av dina luncher. Byt lunch under Ändra menyn först.";
   if (meals.isVisible(id) && !d.meals.every((slot) => meals.DISHES[slot].length > meals.minDishes(slot))) {
     return `Minst ${meals.minDishes(d.slot)} rätter behövs här.`;
   }
@@ -189,5 +195,13 @@ export function undeleteDish(id) {
 export function setBreakfast(id, replace) {
   if (!meals.fits(meals.dishOf(id), "frukost")) return false;
   const cur = get("dishes") ?? {};
-  return commit({ ...cur, breakfast: id, visible: { ...cur.visible, [id]: true } }, new Set(), replace && { ...replace, breakfast: true });
+  return commit({ ...cur, breakfast: id, visible: { ...cur.visible, [id]: true } }, new Set(), replace && { ...replace, menu: true });
+}
+
+// Lunch `k` of the menu: 0 = Monday to Thursday, 1 = Friday to Sunday.
+export function setLunch(k, id, replace) {
+  if (!meals.fits(meals.dishOf(id), "lunch")) return false;
+  const cur = get("dishes") ?? {};
+  const lunches = meals.lunchIds().map((x, i) => (i === k ? id : x));
+  return commit({ ...cur, lunches, visible: { ...cur.visible, [id]: true } }, new Set(), replace && { ...replace, menu: true });
 }

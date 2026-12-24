@@ -1,11 +1,10 @@
 // Weekly meal plan: dish catalog and planner. No DOM, no storage.
-// A day is three meals: breakfast, lunch, dinner. Protein comes first: every ingredient is either part of
-// the dish's protein (meat, fish, eggs, cottage cheese...) or a side (rice, potatoes, vegetables...). The
-// protein part is scaled until the day reaches its protein target, then the sides are scaled until it
-// reaches its calories. When the meals can't reach the protein at a sensible size, a top-up is added:
-// the protein shake first, cottage cheese or quark second.
-// Lunch and dinner follow a weekly rotation of four dishes: two batch-cooked (beef and chicken), one fish
-// and one quick dish.
+// A day is three meals: breakfast, lunch, dinner. The menu is fixed: the same breakfast every day, one lunch
+// Monday to Thursday and one Friday to Sunday, and "Familjens middag" (no recipe, an ordinary portion).
+// Amounts stand still: a dish has the same size every day, worked out once so that an ordinary day reaches
+// the protein and calorie targets (sizeMain). Protein comes first: every ingredient is part of the dish's
+// protein (meat, fish, eggs...) or a side (rice, potatoes, vegetables...). When lunch can't bring enough
+// protein at a sensible size, a top-up is planned. Eating something else changes that meal and nothing more.
 import { measureOf, pieceGrams } from "./foods.js";
 
 export const SLOTS = [
@@ -28,7 +27,7 @@ const withWater = (d, kcal, protein, fat, carbs, ingredients) => ({ ...d, water:
 // Built in but not offered until the user turns it on.
 const off = (d) => ({ ...d, hidden: true });
 
-// What kind of lunch or dinner a dish is, for the weekly rotation.
+// What kind of lunch or dinner a dish is; "snabb" is also a category in the lists.
 export const KINDS = [
   { id: "storkok", label: "Storkok" },
   { id: "fisk", label: "Fisk" },
@@ -94,6 +93,8 @@ const BASE = {
       g("Turkisk yoghurt", 250, MEJERI), g("Jordnötssmör", 15, SKAFFERI), g("Bär", 80, GRONT)])),
   ],
   middag: [
+    // What the family eats: an estimate of an ordinary portion with a little less pasta, rice or potatoes.
+    { ...dish("familjemiddag", "Familjens middag", 700, 40, 27, 70, []), family: true },
     kind("storkok", dish("middag-kyckling", "Ugnskyckling med rotfrukter och sallad", 375, 50, 9, 19, [
       g("Kycklingfilé", 200, KOTT), g("Rotfrukter", 250, GRONT), g("Sallad", 100, GRONT)])),
     kind("fisk", dish("middag-lax", "Lax i ugn med potatis och broccoli", 567, 39, 22, 47, [
@@ -208,7 +209,15 @@ export const SHAKE_ID = "snack-shake";
 let topup = SHAKE_ID; // first protein top-up
 let topup2 = null; // second, used when the first is not enough
 let breakfast = "frukost"; // the everyday breakfast
+const DEFAULT_LUNCHES = ["lunch-kyckling", "lunch-notfars"];
+let lunches = DEFAULT_LUNCHES; // Monday to Thursday, Friday to Sunday
+export const FAMILY_ID = "familjemiddag";
+export const isFamily = (id) => id === FAMILY_ID;
 export const breakfastId = () => (isVisible(breakfast) ? breakfast : DISHES.frukost[0]?.id);
+// The two lunches in use; one that is switched off gives way to the default, or to any lunch on offer.
+export const lunchIds = () => [0, 1].map((k) => [lunches[k], DEFAULT_LUNCHES[k]].find((id) => isVisible(id) && fits(dishOf(id), "lunch"))
+  ?? DISHES.lunch.find((d) => !d.family)?.id);
+export const LUNCH_SPLIT = 4; // the second lunch starts on Friday
 export const topupId = () => topup;
 export const topup2Id = () => topup2;
 // A top-up only helps if it brings more protein per kcal than the meals it makes room for.
@@ -227,7 +236,7 @@ function register(slot, d, show, list = true) {
   });
   const full = { ...d, ingredients, slot, meals: mealsOf(slot, d.meals) };
   if (isMain(slot)) full.kind = kindOf(full);
-  full.lines = linesOf(full.ingredients);
+  full.lines = full.ingredients.length ? linesOf(full.ingredients) : null;
   if (full.water) full.water = { ...full.water, lines: linesOf(full.water.ingredients) };
   dishById.set(full.id, full);
   if (list) listed.add(full.id);
@@ -237,7 +246,8 @@ function register(slot, d, show, list = true) {
 // overlay = { items: { [id]: { slot, name, kcal, protein, fat, carbs, ingredients, meals?, kind? } },
 //   visible: { [id]: boolean }, removed?: { [id]: true } (older data: switched off),
 //   deleted?: { [id]: item } (own dishes you deleted, kept so earlier days still show), gone?: { [id]: true }
-//   (built-in dishes you deleted), topup?, topup2?, breakfast? (the everyday breakfast) }.
+//   (built-in dishes you deleted), topup?, topup2?, breakfast? (the everyday breakfast),
+//   lunches? ([id, id]: Monday to Thursday, Friday to Sunday) }.
 // An item with a built-in id replaces that dish; any other id is a dish of the user's own.
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
@@ -264,6 +274,7 @@ export function applyDishes(overlay = {}) {
       builtIn.add(b.id);
       const { hidden, ...plain } = b;
       // An edited built-in keeps the shipped kind unless you changed it.
+      if (b.family) { register(slot, b, true); continue; }
       const d = items[b.id] ? { kind: b.kind, ...items[b.id], id: b.id } : plain;
       register(slot, d, !gone.has(b.id) && on(b.id, !hidden), !gone.has(b.id));
     }
@@ -275,6 +286,7 @@ export function applyDishes(overlay = {}) {
     if (!dishById.has(id)) register(it.slot, { ...it, id }, false, false);
   }
   breakfast = typeof raw.breakfast === "string" ? raw.breakfast : "frukost";
+  lunches = Array.isArray(raw.lunches) ? raw.lunches : DEFAULT_LUNCHES;
   // Top-ups: any protein-rich top-up dish, also a switched-off one, but not a deleted one. Otherwise the
   // shake (or the first protein-rich one); the second is quark or cottage cheese when there is one.
   const usable = (id) => typeof id === "string" && listed.has(id) && isTopupCandidate(dishById.get(id));
@@ -308,7 +320,7 @@ export const groupOf = (slot) => GROUPS.find((g) => g.slots.includes(slot));
 // Every dish in a group that is in the editor (not deleted own dishes).
 export const allDishes = (group) => {
   const g = GROUPS.find((x) => x.id === group) ?? groupOf(group);
-  return [...dishById.values()].filter((d) => g.slots.includes(d.slot) && listed.has(d.id));
+  return [...dishById.values()].filter((d) => g.slots.includes(d.slot) && listed.has(d.id) && !d.family);
 };
 
 export const UNITS = ["g", "dl", "cl", "st", "skivor"];
@@ -380,13 +392,10 @@ export function validateDish(raw, slot) {
   return { values, errors };
 }
 
-// --- The clock and the day's "Klar" ---
-// Nothing is locked: you can change any meal's amounts, dish or top-up, also afterwards (only "Mer
-// protein", which lets the app scale, is for meals still ahead). But a meal whose time has passed
-// (breakfast at 10, lunch at 14, dinner at 20) is "pinned": the app no longer changes it by itself when
-// something else in the day changes. A day you marked done (day.done) and a day before today are over:
-// nothing in them is re-fitted any more, a change touches only what you changed. Set by the app on every
-// render (setNow); in tests by hand. Without it nothing has passed.
+// --- The clock ---
+// Nothing is locked: you can change any meal, also afterwards. But a meal whose time has passed (breakfast
+// at 10, lunch at 14, dinner at 20) is "pinned": a new menu, target or recipe does not reach back to it.
+// Set by the app on every render (setNow); in tests by hand. Without it nothing has passed.
 const SLOT_END = { frukost: 600, lunch: 840, mellanmal: 960, middag: 1200 };
 let now = null; // { iso, minutes }
 export function setNow(iso, minutes) { now = typeof iso === "string" ? { iso, minutes: finite(minutes) ? minutes : 0 } : null; }
@@ -416,41 +425,29 @@ export const isLogged = (m) => !!m.custom || m.ate !== undefined;
 export const isSkipped = (m) => m.ate === 0 && !m.custom;
 // Logged, past or on a day that is over: the app keeps it as it is (you can still change it yourself).
 export const isPinned = (week, d, i) => isLogged(week.days[d].meals[i]) || passedOf(week.start, d, week.days[d]).has(i);
-// Marked done by you, or a day before today: nothing is re-fitted any more.
+// A day before today (or, in older weeks, marked done): a new menu or target does not change it.
 export const dayOver = (week, d) => week.days[d].done === true || isPastDay(week.start, d);
-export const isDone = (day) => day?.done === true;
 
-// --- Your own calorie change for one day (day.adjust, kcal) ---
-export const ADJUST_MIN = -1500;
-export const ADJUST_MAX = 1000;
-export const ADJUST_STEP = 50;
-export const MIN_DAY_KCAL = 1200;
-export const canAdjust = (target, v) => validAdjust(v) && target.kcal + v >= Math.min(MIN_DAY_KCAL, target.kcal);
-const validAdjust = (v) => Number.isInteger(v) && v >= ADJUST_MIN && v <= ADJUST_MAX && v % ADJUST_STEP === 0;
-export const adjustByYou = (day) => validAdjust(day?.adjust) && !day.adjustAuto;
-export const adjustOf = (day) => (validAdjust(day?.adjust) ? day.adjust : 0);
+// Older weeks may hold a calorie change for one day (day.adjust, kcal); it still counts for that day.
+const MIN_DAY_KCAL = 1200;
+const adjustOf = (day) => (Number.isInteger(day?.adjust) ? day.adjust : 0);
 export const dayTarget = (day, target) => ({ kcal: Math.max(Math.min(MIN_DAY_KCAL, target.kcal), target.kcal + adjustOf(day)), protein: target.protein });
 
 // --- Amounts ---
 // A planned meal has two scales: `portion` for the protein part and `side` for the sides (older weeks
-// have one, `portion`, for both). `fixP` = the protein part set by you ("Mer protein"); `tweak` = one
-// factor per ingredient set by you (then the meal keeps its scales, `fixed`).
+// have one, `portion`, for both). `tweak` = one factor per ingredient set by you (then `fixed`). Older
+// weeks may hold `fixP` ("Mer protein").
 export const KCAL_TOLERANCE = 0.05;
 export const PROTEIN_TOLERANCE = 10;
 const STEP = 0.05;
-const A_BOUNDS = { frukost: [0.75, 1.6], lunch: [0.7, 2], middag: [0.7, 2], mellanmal: [0.5, 1.6] };
-const B_BOUNDS = { frukost: [0.5, 1.5], lunch: [0.3, 2], middag: [0.3, 2], mellanmal: [0.5, 1.6] };
+const A_BOUNDS = [0.7, 1.75], B_BOUNDS = [0.3, 1.75]; // how small and big lunch gets
 // Beyond this the protein part is bigger than a sensible portion; a top-up is then preferred.
 export const NORMAL_MAX = 1.35;
-const SIDE_NORMAL_MAX = 1.25; // sides never grow past this to make up for a meal not eaten
 const BIG_COST = 20;
-const PART_MAX = 2.5; // "Mer protein" stops here
-export const MORE_STEP = 0.25;
 export const TWEAK_STEP = 0.25;
 export const TWEAK_MAX = 5;
 const TWEAK_UNIT_STEP = { g: 10, st: 1, skivor: 1, dl: 0.5, cl: 5 };
 
-const variantOf = (m) => { const d = dishOf(m.dish); return m.water && d?.water ? { ...d, ...d.water, lines: d.water.lines } : d; };
 const sideOf = (m) => (finite(m.side) ? m.side : m.portion);
 const tweakOf = (m, i) => (Array.isArray(m.tweak) && finite(m.tweak[i]) ? m.tweak[i] : 1);
 // The meal's lines with your per-ingredient factors applied; a dish without lines is one protein part.
@@ -524,23 +521,10 @@ const WATER_COST = 0.05;
 export const topupDish = () => dishOf(topup);
 export const topup2Dish = () => (topup2 ? dishOf(topup2) : null);
 
-// The top-ups the app suggests for day `d`: from your list (Rätter → Påfyllning), the protein-rich ones,
-// starting with a different one each day so the week varies (the planner prefers the first, but takes a
-// later one when only that one makes the day work).
-export function suggestedTopups(d) {
-  const list = DISHES.mellanmal.filter(isTopupCandidate);
-  const i = list.length ? (((d ?? 0) % list.length) + list.length) % list.length : 0;
-  return [...list.slice(i), ...list.slice(0, i)];
-}
-const ROTATION_COST = 0.5; // per place after the day's own top-up in the rotation
-// kcal and protein of a stored top-up ({ dish, portion, water? }).
-function extraFixed(e) {
-  const d = dishOf(e.dish);
-  if (!d) return { kcal: 0, protein: 0 };
-  const v = e.water && d.water ? d.water : d;
-  return { kcal: v.kcal * e.portion, protein: v.protein * e.portion };
-}
-
+// The top-ups the app suggests: from your list (Rätter → Påfyllning), the protein-rich ones,
+// the first one first (a later one only when that one makes the day work).
+export const suggestedTopups = () => DISHES.mellanmal.filter(isTopupCandidate);
+const ROTATION_COST = 0.5; // per place further down the list
 function extraOf(day, key = "extra") {
   const e = day[key];
   if (isObject(e) && typeof e.dish === "string" && finite(e.portion) && e.portion > 0) return e;
@@ -560,9 +544,12 @@ export const dayItems = (day) => [...day.meals, ...extrasOf(day)];
 // The scaled numbers of the day's top-ups, with whether you added them yourself.
 export const extrasInfo = (day) => ["extra", "extra2"].map((k) => (extraMeal(day, k) ? { key: k, dish: extraOf(day, k).dish, ...mealInfo(extraMeal(day, k)), manual: !!extraOf(day, k).manual } : null)).filter(Boolean);
 
+// What you ate besides the meals: day.snacks = [{ name, kcal, protein }].
+export const SNACK_MAX = 20;
+export const snacksOf = (day) => (Array.isArray(day.snacks) ? day.snacks : []);
+
 export function dayTotals(day) {
-  return dayItems(day).reduce((a, m) => {
-    const i = mealInfo(m);
+  return [...dayItems(day).map(mealInfo), ...snacksOf(day).map((x) => mealInfo({ custom: x }))].reduce((a, i) => {
     return { kcal: a.kcal + i.kcal, protein: a.protein + i.protein, fat: a.fat + i.fat, carbs: a.carbs + i.carbs };
   }, { kcal: 0, protein: 0, fat: 0, carbs: 0 });
 }
@@ -628,8 +615,8 @@ function solveW(x, vals, w, rest, bounds) {
   }
 }
 
-// The sides' bounds when making up calories: a little past the usual most, unless the meal says not to.
-const bFill = (it) => (it.b[0] === it.b[1] || it.noFill ? it.b : [it.b[0], it.b[1] * SIDE_FILL]);
+// The sides' bounds when making up calories: a little past the usual most.
+const bFill = (it) => (it.b[0] === it.b[1] ? it.b : [it.b[0], it.b[1] * SIDE_FILL]);
 
 function fitDay(items, target, fixed = { kcal: 0, protein: 0 }) {
   const n = items.length, idx = items.map((_, i) => i);
@@ -681,17 +668,11 @@ function fitDay(items, target, fixed = { kcal: 0, protein: 0 }) {
   return { a, b, totals, cost: size + 5 * missK ** 2 + missP ** 2 };
 }
 
-// Fits the meals with or without top-ups. mode "off": none; "on": the ones you chose (`keep`), as you
-// chose them, the meals fit around them; "auto": the app's suggestion for day `d` when it gives a clearly
-// better day. The second top-up is only tried on top of the first.
-function fitPlan(items, target, mode, keep = [], d = 0) {
+// Fits the meals, with a top-up when that gives a clearly better day. The second top-up is only tried on
+// top of the first.
+function fitPlan(items, target) {
   const plain = { ...fitDay(items, target), extra: null, extra2: null };
-  if (mode === "off") return plain;
-  if (mode === "on") {
-    const fixed = keep.reduce((t, e) => { const x = extraFixed(e); return { kcal: t.kcal + x.kcal, protein: t.protein + x.protein }; }, { kcal: 0, protein: 0 });
-    return { ...fitDay(items, target, fixed), extra: keep[0] ?? null, extra2: keep[1] ?? null };
-  }
-  const order = suggestedTopups(d);
+  const order = suggestedTopups();
   if (!order.length) return plain;
   // Only for protein: when the meals fall short of it, or reach it only with a protein part too big.
   const short = plain.totals.protein < target.protein - 4;
@@ -701,9 +682,9 @@ function fitPlan(items, target, mode, keep = [], d = 0) {
   const big = need > 4;
   // Or when the protein can't be had within the calories: a shake gives it with fewer than meat does.
   const overK = plain.totals.kcal > target.kcal * (1 + KCAL_TOLERANCE / 2);
-  if (mode === "auto" && !short && !big && !overK) return plain;
+  if (!short && !big && !overK) return plain;
   // A top-up covers the protein the meals can't give at a sensible size, not calories.
-  const tooMuch = (protein) => mode === "auto" && !overK && protein > Math.max(0, need) + 20;
+  const tooMuch = (protein) => !overK && protein > Math.max(0, need) + 20;
   let best = null;
   const consider = (fit, extra, extra2, extraCost) => {
     const cost = fit.cost + extraCost;
@@ -741,173 +722,75 @@ function fitPlan(items, target, mode, keep = [], d = 0) {
   return best && best.cost < plain.cost ? best : plain;
 }
 
-// Re-fits day `d` of `week` (given as `day`, which may differ from the stored one). Eaten and past meals
-// stay as they are. A meal whose amounts you set keeps them; the others fit around them.
-function refit(week, d, day) {
-  const target = dayTarget(day, week.target);
-  const passed = passedOf(week.start, d, day);
-  const locked = day.meals.map((m, i) => isLogged(m) || passed.has(i));
-  // Something skipped or eaten less of: the meals left make up the protein, but their sides never grow past
-  // a normal portion (or what was planned) to make up the calories; the week's balance takes the rest.
-  const under = day.meals.some((m) => m.ate !== undefined && m.ate < 1 && !m.custom);
-  const items = day.meals.map((m, i) => {
-    if (m.custom) return { p: { kcal: m.custom.kcal, protein: m.custom.protein }, s: ZERO, a: [1, 1], b: [0, 0] };
-    const dd = variantOf(m);
-    const { p, s } = partsOf(m, dd);
-    if (locked[i]) { const q = m.ate ?? 1; return { p, s, a: [m.portion * q, m.portion * q], b: [sideOf(m) * q, sideOf(m) * q] }; }
-    if (m.fixed || m.manual) return { p, s, a: [m.portion, m.portion], b: [sideOf(m), sideOf(m)] };
-    const [blo, bhi] = B_BOUNDS[m.slot] ?? B_BOUNDS.lunch;
-    const b = under ? [blo, Math.min(bhi, Math.max(SIDE_NORMAL_MAX, sideOf(m)))] : [blo, bhi];
-    const a = finite(m.fixP) ? [m.fixP, m.fixP] : A_BOUNDS[m.slot] ?? A_BOUNDS.lunch;
-    return { p, s, a, b, ...(under ? { noFill: true } : {}) };
-  });
+// --- Fixed sizes ---
+// Lunch (or another dish at dinner) is sized once against an ordinary day: your breakfast and the family's
+// dinner as they are, this dish in between. The same target gives the same amounts every day of the week.
+function sizeMain(dishId, target) {
+  const parts = (d, a, b) => { const { p, s } = partsOf({}, d); return { p, s, a, b }; };
+  const items = [parts(breakfastFor(), [1, 1], [1, 1]), parts(dishOf(FAMILY_ID), [1, 1], [1, 1]), parts(dishOf(dishId), A_BOUNDS, B_BOUNDS)];
+  const fit = fitPlan(items, target);
+  return { portion: fit.a[2], side: fit.b[2], extra: fit.extra, extra2: fit.extra2 };
+}
+const sized = (slot, dishId, target) => {
+  const { portion, side } = isMain(slot) && !isFamily(dishId) ? sizeMain(dishId, target) : { portion: 1, side: 1 };
+  return { slot, dish: dishId, portion, side };
+};
+// The top-ups that go with a day's planned lunch.
+function plannedExtras(day, target) {
+  const m = day.meals.find((x) => x.slot === "lunch");
+  const { extra, extra2 } = sizeMain(!m || isFamily(m.dish) || !dishOf(m.dish) ? lunchIds()[0] : m.dish, target);
+  return { ...(extra ? { extra } : {}), ...(extra2 ? { extra2 } : {}) };
+}
+// Puts the planned top-ups on the day again, unless you chose them (or took them away).
+function withExtras(day, target) {
+  if (day.extraOff || extraOf(day)?.manual) return day;
   const { shake: _s, extra: _e, extra2: _e2, ...plain } = day;
-  const old = extraOf(day), old2 = extraOf(day, "extra2");
-  // Day over: the top-ups stay as they were.
-  if (locked.every(Boolean)) {
-    return { ...plain, ...(old ? { extra: old } : {}), ...(old2 ? { extra2: old2 } : {}), meals: day.meals };
-  }
-  const mode = day.extraOff ? "off" : old?.manual ? "on" : "auto";
-  // Foods you added are what you said: the rest of the day fits around them.
-  const added = day.meals.reduce((t, m) => (m.custom ? t : add(t, addsTotal(m), m.ate ?? 1)), { ...ZERO });
-  const keep = mode === "on" ? [old, ...(old2?.manual ? [old2] : [])].filter((e) => dishOf(e.dish)) : [];
-  const fit = fitPlan(items, { kcal: target.kcal - added.kcal, protein: target.protein - added.protein }, mode, keep, d);
-  const manual = mode === "on" ? { manual: true } : {};
-  return {
-    ...plain,
-    ...(fit.extra ? { extra: { ...fit.extra, ...manual } } : {}),
-    ...(fit.extra2 ? { extra2: { ...fit.extra2, ...manual } } : {}),
-    meals: day.meals.map((m, i) => {
-      if (locked[i] || m.custom) return m;
-      const { manual: _m, ...rest } = m;
-      return m.manual ? { ...rest, portion: fit.a[i], side: fit.b[i], fixed: true } : { ...rest, portion: fit.a[i], side: fit.b[i] };
-    }),
-  };
+  return { ...plain, ...plannedExtras(day, target) };
 }
 
 const replaceDay = (week, d, day) => ({ ...week, days: week.days.map((x, i) => (i === d ? day : x)) });
 const slotIndex = (day, slot) => day.meals.findIndex((m) => m.slot === slot);
 
 // --- The week's dishes ---
-// Four lunch/dinner dishes a week: A (batch-cooked, beef), B (batch-cooked, chicken), F (fish), Q (quick).
-// Each day's lunch and dinner from the rotation below: A and B five times each (cook once, eat many
-// times), the fish and the quick dish twice. Lunch and dinner always differ.
-export const ROTATION = [["A", "B"], ["A", "F"], ["A", "B"], ["B", "Q"], ["B", "A"], ["Q", "F"], ["B", "A"]];
-const BEEF = /nöt|färs|biff|högrev|grytbit|hamburgare/i;
-const CHICKEN = /kyckling/i;
-const textOf = (d) => [d.name, ...d.ingredients.map((i) => i[0])].join(" ");
-
-const weekNo = (start) => {
-  const [y, m, d] = start.split("-").map(Number);
-  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2024, 0, 1)) / (7 * 864e5));
-};
-
-// The four dishes of a week. Half of them change from one week to the next (A and the fish on one week,
-// B and the quick dish on the next), so there is variety without starting over. `salt` gives another pick.
-export function rolesOf(start, salt = 0) {
-  const mains = [...new Map([...DISHES.lunch, ...DISHES.middag].map((d) => [d.id, d])).values()].sort((x, y) => x.id.localeCompare(y.id));
-  const ofKind = (k) => mains.filter((d) => d.kind === k);
-  const storkok = ofKind("storkok");
-  const beef = storkok.filter((d) => BEEF.test(textOf(d)) && !CHICKEN.test(textOf(d)));
-  const chicken = storkok.filter((d) => CHICKEN.test(textOf(d)));
-  const otherStorkok = storkok.filter((d) => !beef.includes(d) && !chicken.includes(d));
-  const w = weekNo(start);
-  const mod = (x, n) => ((x % n) + n) % n;
-  const at = (list, phase) => (list.length ? list[mod(Math.floor((w + phase) / 2) + salt, list.length)] : null);
-  const used = new Set();
-  const take = (lists, phase) => {
-    for (const list of lists) {
-      const free = list.filter((d) => !used.has(d.id));
-      const d = at(free, phase);
-      if (d) { used.add(d.id); return d; }
-    }
-    return null;
-  };
-  const A = take([beef, otherStorkok, chicken, storkok], 0);
-  const B = take([chicken, otherStorkok, beef, storkok], 1);
-  const F = take([ofKind("fisk")], 0);
-  const Q = take([ofKind("snabb")], 1);
-  // A missing kind is filled from whatever is on offer.
-  const fill = (d, phase) => d ?? take([storkok, mains], phase) ?? at(mains, phase);
-  return { A: fill(A, 0), B: fill(B, 1), F: fill(F, 0), Q: fill(Q, 1) };
-}
-
-// The dish for one meal of day `d`: from the rotation, or the best other one on offer when that dish
-// can't be eaten at this meal (limited to lunch or dinner) or would repeat the day's other main.
-function mainFor(roles, d, slot, other) {
-  const want = roles[ROTATION[d][slot === "lunch" ? 0 : 1]];
-  if (want && fits(want, slot) && want.id !== other) return want;
-  const inWeek = Object.values(roles).filter((x) => x && fits(x, slot) && x.id !== other);
-  return inWeek[0] ?? DISHES[slot].find((x) => x.id !== other) ?? DISHES[slot][0];
-}
-
-// Breakfast is the same every day: your everyday breakfast (set in Rätter), changed by you on the days
-// you want something else.
 const breakfastFor = () => dishOf(breakfast) && isVisible(breakfast) ? dishOf(breakfast) : DISHES.frukost[0];
 
-// A planned day for day `d` from the week's dishes. Meals of `old` that are eaten or past are kept (an
-// older day's snack too, when it is past), and so are your calorie change and top-up choices.
-function planDay(week, d, roles, salt, old = null) {
-  const fresh = {
-    frukost: breakfastFor(),
-    lunch: mainFor(roles, d, "lunch", null),
-  };
-  fresh.middag = mainFor(roles, d, "middag", fresh.lunch.id);
+const menuDish = (d, slot) => (slot === "frukost" ? breakfastFor().id : slot === "lunch" ? lunchIds()[d < LUNCH_SPLIT ? 0 : 1] : FAMILY_ID);
+
+// A planned day from the menu. Meals of `old` that are logged or past are kept (an older day's snack too,
+// when it is past), and so are your top-up choices and what you ate besides the meals.
+function planDay(week, d, old = null) {
   const passed = old ? passedOf(week.start, d, old) : new Set();
-  const keptOld = (slot) => {
-    const i = old ? slotIndex(old, slot) : -1;
-    return i >= 0 && (isLogged(old.meals[i]) || passed.has(i)) ? old.meals[i] : null;
-  };
   const meals = [];
   for (const slot of ["frukost", "lunch", "mellanmal", "middag"]) {
-    const kept = keptOld(slot);
-    if (kept) meals.push(kept);
-    else if (slot !== "mellanmal") meals.push({ slot, dish: fresh[slot].id, portion: 1, side: 1 });
-  }
-  // The day's other main must not be the same dish as a kept one.
-  const li = slotIndex({ meals }, "lunch"), mi = slotIndex({ meals }, "middag");
-  if (li >= 0 && mi >= 0 && !meals[mi].custom && !isLogged(meals[mi]) && meals[mi].dish === meals[li].dish && !keptOld("middag")) {
-    meals[mi] = { slot: "middag", dish: mainFor(roles, d, "middag", meals[li].dish).id, portion: 1, side: 1 };
+    const i = old ? slotIndex(old, slot) : -1;
+    if (i >= 0 && (isLogged(old.meals[i]) || passed.has(i))) meals.push(old.meals[i]);
+    else if (slot !== "mellanmal") meals.push(sized(slot, menuDish(d, slot), week.target));
   }
   const day = { meals };
   if (old) {
-    if (old.adjust !== undefined && validAdjust(old.adjust)) { day.adjust = old.adjust; if (old.adjustAuto) day.adjustAuto = true; }
     if (old.extraOff) day.extraOff = true;
-    const e = extraOf(old);
-    if (e?.manual) day.extra = e;
+    if (extraOf(old)?.manual) day.extra = extraOf(old);
+    if (snacksOf(old).length) day.snacks = old.snacks;
   }
-  return refit(week, d, day);
+  return withExtras(day, week.target);
 }
 
-// Bumped when the planner changes in a way stored weeks should pick up (4: three meals, protein first).
-export const PLAN_VERSION = 4;
+// Bumped when the planner changes in a way stored weeks should pick up (5: a fixed menu, fixed amounts).
+export const PLAN_VERSION = 5;
 
 // target = { kcal, protein }. Returns { start, target, v, days: [{ meals: [...] }] }.
-export function generateWeek(start, target, salt = 0) {
+export function generateWeek(start, target) {
   const week = { start, target, v: PLAN_VERSION, days: Array.from({ length: 7 }, () => ({ meals: [] })) };
-  const roles = rolesOf(start, salt);
-  for (let d = 0; d < 7; d++) week.days[d] = planDay(week, d, roles, salt);
-  return week;
+  return { ...week, days: week.days.map((_, d) => planDay(week, d)) };
 }
 
-// A new suggestion for days `from`..6 with other dishes (`salt`); earlier days stay. Eaten and past meals
-// are kept, and so is what you typed under "Åt något annat".
-export function regenerateFrom(week, from, salt = 1) {
-  const f = Math.max(0, Math.min(7, from));
-  const roles = rolesOf(week.start, salt);
-  let next = { ...week, days: [...week.days] };
-  for (let d = f; d < 7; d++) next = replaceDay(next, d, planDay(next, d, roles, salt, week.days[d]));
-  return next;
-}
-
-// A week stored by an older planner (four meals, one scale): days that are over stay as they were; the
-// rest are planned again with three meals, keeping what was eaten or is past.
+// A week stored by an older planner (four meals, or amounts that moved): days that are over stay as they
+// were; the rest are planned again from the menu, keeping what was eaten or is past.
 export function migrateWeek(week, target) {
   let next = { ...week, target, v: PLAN_VERSION, days: [...week.days] };
-  const roles = rolesOf(week.start, 0);
   for (let d = 0; d < 7; d++) {
     if (dayOver(next, d)) continue;
-    next = replaceDay(next, d, planDay(next, d, roles, 0, week.days[d]));
+    next = replaceDay(next, d, planDay(next, d, week.days[d]));
   }
   return next;
 }
@@ -919,18 +802,17 @@ const editable = (week, d, slot) => {
   const i = slotIndex(day, slot);
   return i >= 0 ? i : -1;
 };
+// One meal changed; the rest of the day stands still.
 const withMeal = (week, d, i, meal) => {
   const day = week.days[d];
-  return replaceDay(week, d, refit(week, d, { ...day, meals: day.meals.map((m, j) => (j === i ? meal : m)) }));
+  return replaceDay(week, d, { ...day, meals: day.meals.map((m, j) => (j === i ? meal : m)) });
 };
 
-// "Åt inte": the meal counts as nothing eaten and the meals left make up the protein (calories up to a
-// normal portion; the rest goes to the week's balance). `on` false puts it back.
+// "Åt inte": the meal counts as nothing eaten. `on` false puts it back.
 export function setSkip(week, d, slot, on) {
   const i = editable(week, d, slot);
   if (i < 0) return null;
   const { ate: _a, custom: _c, ...plain } = week.days[d].meals[i];
-  // The scales stay: a past meal put back is what was planned, a coming one is fitted again anyway.
   return withMeal(week, d, i, on ? { ...plain, ate: 0 } : plain);
 }
 
@@ -939,18 +821,22 @@ export function setCustom(week, d, slot, custom) {
   const i = editable(week, d, slot);
   if (i < 0) return null;
   const { custom: _old, ate: _ate, manual: _m, fixed: _f, fixP: _p, tweak: _t, add: _ad, ...plain } = week.days[d].meals[i];
-  return withMeal(week, d, i, custom ? { ...plain, portion: 1, side: 1, custom } : { ...plain, portion: 1, side: 1 });
+  return withMeal(week, d, i, custom ? { ...plain, custom } : plain);
 }
 
-// "Mer protein": the meal's protein part one step bigger than now; the sides of the day make room.
-export function moreProtein(week, d, slot) {
-  const i = editable(week, d, slot);
-  const m = i >= 0 ? week.days[d].meals[i] : null;
-  if (!m || isPinned(week, d, i) || m.custom || m.fixed) return null;
-  const fixP = Math.min(PART_MAX, roundStep((finite(m.fixP) ? m.fixP : m.portion) + MORE_STEP));
-  return withMeal(week, d, i, { ...m, fixP });
+// "+ Åt något extra": what you ate besides the meals.
+export function addSnack(week, d, { name, kcal, protein, ...more }) {
+  const day = week.days[d];
+  if (!day || snacksOf(day).length >= SNACK_MAX || !finite(kcal) || !finite(protein)) return null;
+  return replaceDay(week, d, { ...day, snacks: [...snacksOf(day), { name: name || "Något extra", kcal, protein, ...more }] });
 }
-export const canMoreProtein = (m) => !m.custom && !m.fixed && (finite(m.fixP) ? m.fixP : m.portion) + MORE_STEP <= PART_MAX + 1e-9;
+export function removeSnack(week, d, i) {
+  const day = week.days[d];
+  if (!day || !snacksOf(day)[i]) return null;
+  const { snacks, ...plain } = day;
+  const left = snacks.filter((_, j) => j !== i);
+  return replaceDay(week, d, left.length ? { ...plain, snacks: left } : plain);
+}
 
 // The meal at `slot` of day `d` with its dish, when its amounts can be changed (not "Åt något annat").
 function dishMeal(week, d, slot) {
@@ -966,7 +852,7 @@ function amountAtOne(m, dd, ing) {
 }
 
 // One ingredient set to `amount` (in its own unit; 0 = left out). Works on any meal, also one already
-// eaten: the meal then keeps its amounts, and the other meals of the day not yet eaten fit around it.
+// eaten.
 export function setAmount(week, d, slot, ing, amount) {
   const x = dishMeal(week, d, slot);
   if (!x || !(ing >= 0 && ing < x.dd.ingredients.length) || !(finite(amount) && amount >= 0)) return null;
@@ -1065,24 +951,26 @@ export function resetMeal(week, d, slot) {
   if (i < 0) return null;
   const { fixP: _p, tweak: _t, fixed: _f, manual: _m, add, ...plain } = week.days[d].meals[i];
   const kept = addsOf({ add }).filter((item) => item.replaces === undefined);
-  return withMeal(week, d, i, kept.length ? { ...plain, add: kept } : plain);
+  const again = { ...plain, ...sized(slot, plain.dish, week.target) };
+  return withMeal(week, d, i, kept.length ? { ...again, add: kept } : again);
 }
 export const isTouched = (m) => !m.custom && (finite(m.fixP) || m.fixed || m.manual || Array.isArray(m.tweak) || addsOf(m).length > 0);
 
-// The dish at the day's other main meal (lunch for dinner and the other way round), or null.
+// The dish at the day's other main meal (lunch for dinner and the other way round), or null. The family's
+// dinner can be both.
 export function otherMain(day, slot) {
   if (!isMain(slot)) return null;
   const m = day.meals.find((x) => isMain(x.slot) && x.slot !== slot);
-  return m && !m.custom ? m.dish : null;
+  return m && !m.custom && !isFamily(m.dish) ? m.dish : null;
 }
 
-// Another dish for one meal; the day is re-fitted. Null for an unknown day, slot or dish.
+// Another dish for one meal; at its fixed size. Null for an unknown day, slot or dish.
 export function changeDish(week, d, slot, dishId) {
   const i = editable(week, d, slot);
   const chosen = dishOf(dishId);
   if (i < 0 || !fits(chosen, slot) || otherMain(week.days[d], slot) === dishId) return null;
   const kept = addsOf(week.days[d].meals[i]).filter((item) => item.replaces === undefined);
-  return withMeal(week, d, i, { slot, dish: dishId, portion: 1, side: 1, chosen: true, ...(kept.length ? { add: kept, fixed: true } : {}) });
+  return withMeal(week, d, i, { ...sized(slot, dishId, week.target), chosen: true, ...(kept.length ? { add: kept, fixed: true } : {}) });
 }
 
 export function useSavedRecipe(week, d, slot, dishId) {
@@ -1098,21 +986,9 @@ export function useSavedRecipe(week, d, slot, dishId) {
   return replaceDay(week, d, { ...day, meals: day.meals.map((row, j) => j === i ? meal : row) });
 }
 
-// The top-up added (on) or removed (off) by you; the day is re-fitted.
-export function setExtra(week, d, on) {
-  const day = week.days[d];
-  const first = suggestedTopups(d)[0];
-  if (!day || (on && !first)) return null;
-  const { shake: _s, extra: _e, extra2: _e2, extraOff: _o, ...plain } = day;
-  const next = on ? { ...plain, extra: { dish: first.id, portion: 1, manual: true } } : { ...plain, extraOff: true };
-  return replaceDay(week, d, refit(week, d, next));
-}
-
 // --- The day's top-ups: up to two rows, `k` 0 or 1 ---
-// Row 0: "auto" (the app suggests one from your list when the meals fall short of the protein), "none", or
-// a top-up you chose. Row 1 (only with a first one): a top-up you chose, or "none" to take it away. What
-// you choose is kept as you chose it and the meals fit around it; choosing makes both rows yours. On a day
-// that is over only the top-ups change and "auto" is not offered.
+// Row 0: "auto" (planned with the lunch), "none", or a top-up you chose. Row 1 (only with a first one): a
+// top-up you chose, or "none" to take it away. Choosing makes both rows yours.
 export const TOPUP_ROWS = 2;
 const KEYS = ["extra", "extra2"];
 function withTopups(week, d, list, off = false) {
@@ -1120,7 +996,7 @@ function withTopups(week, d, list, off = false) {
   const { shake: _s, extra: _e, extra2: _e2, extraOff: _o, ...plain } = day;
   const next = { ...plain, ...(off ? { extraOff: true } : {}) };
   list.slice(0, TOPUP_ROWS).forEach((e, k) => { next[KEYS[k]] = { ...e, manual: true }; });
-  return replaceDay(week, d, dayOver(week, d) ? next : refit(week, d, next));
+  return replaceDay(week, d, next);
 }
 const topupsOf = (day) => KEYS.map((k) => extraOf(day, k)).filter(Boolean);
 const choosable = (id) => dishOf(id)?.slot === "mellanmal" && isListed(id);
@@ -1133,7 +1009,7 @@ export function setTopup(week, d, k, choice) {
   if (k === 0 && choice === "auto") {
     if (over) return null;
     const { shake: _s, extra: _e, extra2: _e2, extraOff: _o, ...plain } = day;
-    return replaceDay(week, d, refit(week, d, plain));
+    return replaceDay(week, d, withExtras(plain, week.target));
   }
   if (choice === "none") return k === 0 ? withTopups(week, d, [], true) : cur.length ? withTopups(week, d, cur.slice(0, 1)) : null;
   // The same top-up in both rows is one row with more portions.
@@ -1144,20 +1020,6 @@ export function setTopup(week, d, k, choice) {
   list[k] = { dish: choice, portion, ...water };
   return withTopups(week, d, list);
 }
-// Backwards compatible: the first row.
-export const setExtraChoice = (week, d, choice) => setTopup(week, d, 0, choice);
-
-// "+ Lägg till påfyllning": one more row, the app's suggestion that is not already there.
-export const canAddTopup = (day, d) => topupsOf(day).length < TOPUP_ROWS && suggestedTopups(d).some((x) => !topupsOf(day).some((e) => e.dish === x.id));
-export function addTopup(week, d) {
-  const day = week.days[d];
-  const cur = day ? topupsOf(day) : [];
-  if (!day || cur.length >= TOPUP_ROWS) return null;
-  const pick = suggestedTopups(d).find((x) => !cur.some((e) => e.dish === x.id));
-  if (!pick) return null;
-  return withTopups(week, d, [...cur, { dish: pick.id, portion: 1 }]);
-}
-
 // Half a portion more or less of row `k`.
 export function stepTopup(week, d, k, dir) {
   const day = week.days[d];
@@ -1169,7 +1031,6 @@ export function stepTopup(week, d, k, dir) {
   list[k] = { ...cur[k], portion };
   return withTopups(week, d, list);
 }
-export const stepExtra = (week, d, dir) => stepTopup(week, d, 0, dir);
 export const EXTRA_PORTION_MAX = EXTRA_MAX;
 
 // The protein still missing for the day's target (0 when reached).
@@ -1178,115 +1039,9 @@ export function proteinShort(day, target) {
   return Math.max(0, Math.round(goal.protein - dayTotals(day).protein));
 }
 
-// The day marked done ("Klar") or opened again. Done: nothing in it is re-fitted any more, and the week's
-// balance counts it. Opened again: the meals not yet past fit the day again.
-export function setDone(week, d, on) {
-  const day = week.days[d];
-  if (!day) return null;
-  const { done: _d, ...plain } = day;
-  if (on) return replaceDay(week, d, { ...plain, done: true });
-  return replaceDay(week, d, refit(week, d, plain));
-}
-
-// The day's top-up choice, as setExtraChoice takes it.
+// The day's top-up choice, as setTopup takes it.
 export const extraPortions = (day, k = 0) => extraOf(day, KEYS[k])?.portion ?? 0;
 export const extraChoice = (day) => (day.extraOff ? "none" : extraOf(day)?.manual ? extraOf(day).dish : "auto");
-
-// Calories up (or down) for one day; protein stays. `auto` = set by the app to even out the week.
-export function setAdjust(week, d, kcal, { auto = false } = {}) {
-  const day = week.days[d];
-  const v = kcal ?? 0;
-  if (!day || !canAdjust(week.target, v)) return null;
-  const { adjust: _a, adjustAuto: _b, ...plain } = day;
-  const changed = auto ? (v ? { ...plain, adjust: v, adjustAuto: true } : plain) : { ...plain, adjust: v };
-  return replaceDay(week, d, dayOver(week, d) ? changed : refit(week, d, changed));
-}
-
-// --- The week's balance ---
-// The week's calorie budget is the daily target times seven. What was eaten over it on the days already
-// done is taken off the days left, spread evenly. A day under the target counts against a day over it, but
-// no day is given more than its target. Days you changed yourself keep your number. At most a quarter of
-// the target per day and never below MIN_DAY_KCAL; what that keeps from being paid back is `unpaid`.
-export function balanceOf(week, todayIdx) {
-  const done = (d) => d < todayIdx || dayOver(week, d);
-  const counted = (day) => day.meals.some((m) => isLogged(m) || isTouched(m)) || !!extraOf(day)?.manual;
-  const overOn = (day) => (counted(day) ? dayTotals(day).kcal - week.target.kcal : adjustOf(day));
-  const doneOver = week.days.reduce((a, day, d) => (done(d) ? a + overOn(day) : a), 0);
-  const open = week.days.map((_, d) => d).filter((d) => d >= todayIdx && !done(d));
-  const days = open.filter((d) => !adjustByYou(week.days[d]));
-  const byYou = open.reduce((a, d) => (adjustByYou(week.days[d]) ? a + adjustOf(week.days[d]) : a), 0);
-  const sum = doneOver + byYou;
-  const left = sum >= 100 ? sum : 0;
-  const most = Math.floor((week.target.kcal * 0.25) / ADJUST_STEP) * ADJUST_STEP;
-  const wanted = days.length ? Math.round(left / days.length / ADJUST_STEP) * ADJUST_STEP : 0;
-  let take = -Math.min(most, wanted);
-  while (take < 0 && !canAdjust(week.target, take)) take += ADJUST_STEP;
-  take = take || 0;
-  const limited = !days.length || -take < wanted;
-  const unpaid = limited ? Math.max(0, left + take * days.length) : 0;
-  return { over: Math.max(0, Math.round(left)), take, days, unpaid: unpaid >= ADJUST_STEP ? Math.round(unpaid) : 0 };
-}
-
-// --- How the week went ---
-export function dayResult(day, weekTarget) {
-  const t = dayTotals(day), goal = dayTarget(day, weekTarget);
-  const kcalOk = t.kcal <= goal.kcal * (1 + KCAL_TOLERANCE);
-  const proteinOk = t.protein >= goal.protein - PROTEIN_TOLERANCE;
-  return { kcal: t.kcal, protein: t.protein, goal, kcalOk, proteinOk, ok: kcalOk && proteinOk };
-}
-
-export const WEEK_KCAL_TOLERANCE = 0.03;
-export function weekResult(week, todayIdx) {
-  const done = (d) => d < todayIdx || dayOver(week, d);
-  const days = week.days.map((day, d) => ({ ...dayResult(day, week.target), done: done(d) }));
-  const kcal = days.reduce((a, x) => a + x.kcal, 0);
-  const budget = week.target.kcal * 7;
-  const protein = Math.round(days.reduce((a, x) => a + x.protein, 0) / 7);
-  const kcalOk = kcal <= budget * (1 + WEEK_KCAL_TOLERANCE);
-  const proteinOk = protein >= week.target.protein - PROTEIN_TOLERANCE;
-  return {
-    kcal, budget, protein, kcalOk, proteinOk, ok: kcalOk && proteinOk, days,
-    proteinDays: days.filter((x) => x.proteinOk).length, over: days.every((x) => x.done),
-  };
-}
-
-// What to cook for days `from`..6: each dish once, with how many times it is eaten, on which days and the
-// ingredients summed. Lunch and dinner first (the batch cooking), then breakfast and top-ups. Meals eaten
-// otherwise or skipped are left out.
-export const PREP_GROUPS = [
-  { id: "lador", label: "Lunch och middag", slots: MAIN },
-  { id: "frukost", label: "Frukost", slots: ["frukost"] },
-  { id: "mellanmal", label: "Påfyllning", slots: ["mellanmal"] },
-];
-export function prepList(week, from = 0) {
-  const groups = PREP_GROUPS.map((gr) => ({ ...gr, map: new Map() }));
-  week.days.forEach((day, d) => {
-    if (d < from) return;
-    for (const m of dayItems(day)) {
-      if (m.custom || m.ate === 0 || !dishOf(m.dish)) continue;
-      const info = mealInfo(m);
-      const gr = groups.find((x) => x.slots.includes(m.slot));
-      const key = `${m.dish}|${info.water ? "w" : ""}`;
-      const cur = gr.map.get(key) ?? { key, name: info.name, count: 0, days: [], ing: new Map() };
-      cur.count++;
-      if (!cur.days.includes(d)) cur.days.push(d);
-      for (const it of info.ingredients) {
-        if (/^vatten$/i.test(it.name) || !it.amount) continue;
-        const k = `${it.name.toLowerCase()}|${it.unit}`;
-        const x = cur.ing.get(k) ?? { name: it.name, unit: it.unit, amount: 0 };
-        x.amount = Math.round((x.amount + it.amount) * 10) / 10;
-        cur.ing.set(k, x);
-      }
-      gr.map.set(key, cur);
-    }
-  });
-  return groups.map(({ id, label, map }) => ({
-    id, label,
-    dishes: [...map.values()]
-      .sort((a, b) => b.count - a.count || a.days[0] - b.days[0])
-      .map(({ ing, ...x }) => ({ ...x, ingredients: [...ing.values()] })),
-  })).filter((gr) => gr.dishes.length);
-}
 
 export function validateCustom(raw) {
   const errors = {};
@@ -1318,75 +1073,55 @@ const validExtraObj = (e) => e === undefined || (isObject(e) && typeof e.dish ==
 const validExtra = (d) => (d.shake === undefined || d.shake === true || extraPortion(d.shake))
   && validExtraObj(d.extra) && validExtraObj(d.extra2)
   && (d.extraOff === undefined || typeof d.extraOff === "boolean")
+  && (d.snacks === undefined || (Array.isArray(d.snacks) && d.snacks.every((x) => isObject(x) && typeof x.name === "string" && finite(x.kcal) && finite(x.protein))))
   && (d.done === undefined || typeof d.done === "boolean");
 export const isWeek = (w) => isObject(w) && isObject(w.target) && typeof w.start === "string" && Array.isArray(w.days) && w.days.length === 7
   && w.days.every((d) => isObject(d) && validExtra(d) && Array.isArray(d.meals) && d.meals.length >= 1 && d.meals.length <= 5 && d.meals.every(validMeal));
 export const resolves = (week) => week.days.every((day) => day.meals.every((m) => m.custom || dishOf(m.dish))
   && ["extra", "extra2"].every((k) => !extraOf(day, k) || dishOf(extraOf(day, k).dish)));
 
-// Re-fits every day not over that uses one of `ids` (a set of dish ids), after those dishes were edited.
-export function refitWeek(week, ids) {
-  let next = week;
-  week.days.forEach((day, d) => {
-    if (dayOver(week, d)) return;
-    const uses = dayItems(day).some((m) => !m.custom && ids.has(m.dish)) || ids.has(topup) || (topup2 && ids.has(topup2));
-    if (!uses) return;
-    // Your per-ingredient amounts follow the ingredient list, which may have changed: they are let go.
-    const cur = next.days[d];
-    const meals = cur.meals.map((m, i) => {
-      if (!ids.has(m.dish) || !Array.isArray(m.tweak) || isPinned(next, d, i)) return m;
-      const { tweak: _t, fixed: _f, add, ...rest } = m;
+// Sizes the meals of the days not over again, after a new target, breakfast or recipe. Meals you logged or
+// changed, and those past, stay. `ids` (a set of dish ids whose recipe changed): your per-ingredient amounts
+// in those dishes follow the old ingredient list and are let go.
+function resizeFrom(week, from, ids = new Set()) {
+  return { ...week, days: week.days.map((day, d) => {
+    if (d < from || dayOver(week, d)) return day;
+    const meals = day.meals.map((m, i) => {
+      if (isPinned(week, d, i) || m.slot === "mellanmal") return m;
+      const { tweak, fixed: _f, add, ...rest } = m;
+      if (isTouched(m) && !(ids.has(m.dish) && Array.isArray(tweak))) return m;
       const kept = addsOf({ add }).filter((item) => item.replaces === undefined);
-      return kept.length ? { ...rest, add: kept, fixed: true } : rest;
+      return { ...rest, ...sized(m.slot, m.dish, week.target), ...(kept.length ? { add: kept, fixed: true } : {}) };
     });
-    next = replaceDay(next, d, refit(next, d, { ...cur, meals }));
-  });
-  return next;
+    return withExtras({ ...day, meals }, week.target);
+  }) };
+}
+export function refitWeek(week, ids) {
+  const uses = week.days.some((day, d) => !dayOver(week, d) && dayItems(day).some((m) => !m.custom && ids.has(m.dish)));
+  return uses || ids.has(topup) || (topup2 && ids.has(topup2)) ? resizeFrom(week, 0, ids) : week;
 }
 
-// Same dishes, amounts fitted to a new target (after a weigh-in or a new profile).
-export function retarget(week, target) {
-  let next = { ...week, target, v: PLAN_VERSION };
-  week.days.forEach((_, d) => { if (!dayOver(next, d)) next = replaceDay(next, d, refit(next, d, next.days[d])); });
-  return next;
-}
+// Same dishes, amounts sized for a new target (after a weigh-in or a new profile).
+export const retarget = (week, target) => resizeFrom({ ...week, target, v: PLAN_VERSION }, 0);
 
-// Meals from day `from` on that use a dish no longer on offer for that meal get another: the one the
-// rotation has there, or the best other dish of the same kind.
+// Meals from day `from` on that use a dish no longer on offer for that meal get the menu's.
 export function replaceHidden(week, from) {
-  let next = week;
-  const roles = rolesOf(week.start, 0);
-  for (let d = Math.max(0, from); d < 7; d++) {
-    const day = next.days[d];
+  return { ...week, days: week.days.map((day, d) => {
+    if (d < from) return day;
     let changed = false;
     const meals = day.meals.map((m, i) => {
-      if (m.custom || isPinned(next, d, i) || m.slot === "mellanmal" || (isVisible(m.dish) && fits(dishOf(m.dish), m.slot))) return m;
-      const other = otherMain(day, m.slot);
-      const old = dishOf(m.dish);
-      const sameKind = isMain(m.slot) ? DISHES[m.slot].find((x) => x.kind === old?.kind && x.id !== other) : null;
-      const pick = m.slot === "frukost" ? breakfastFor() : sameKind ?? mainFor(roles, d, m.slot, other);
+      if (m.custom || isPinned(week, d, i) || m.slot === "mellanmal" || (isVisible(m.dish) && fits(dishOf(m.dish), m.slot))) return m;
       changed = true;
-      return { slot: m.slot, dish: pick.id, portion: 1, side: 1 };
+      return sized(m.slot, menuDish(d, m.slot), week.target);
     });
-    if (changed) next = replaceDay(next, d, refit(next, d, { ...day, meals }));
-  }
-  return next;
+    return changed ? withExtras({ ...day, meals }, week.target) : day;
+  }) };
 }
 
-// Calories near the target and protein at least near it (more protein is fine).
-// The everyday breakfast on days `from`..6, except breakfasts you changed, ate or are past.
-export function setBreakfastFrom(week, from) {
-  let next = week;
-  const b = breakfastFor();
-  for (let d = Math.max(0, from); d < 7 && b; d++) {
-    const i = slotIndex(next.days[d], "frukost");
-    const m = next.days[d].meals[i];
-    if (i < 0 || m.chosen || m.custom || isPinned(next, d, i) || m.dish === b.id) continue;
-    next = withMeal(next, d, i, { slot: "frukost", dish: b.id, portion: 1, side: 1 });
-  }
-  return next;
+// The menu (everyday breakfast and the two lunches) on days `from`..6, except meals you changed, logged or
+// that are past. Lunch is sized around the breakfast, so the amounts are worked out again too.
+export function setMenuFrom(week, from) {
+  const days = week.days.map((day, d) => (d < from ? day : { ...day, meals: day.meals.map((m, i) =>
+    (!["frukost", "lunch"].includes(m.slot) || m.chosen || isTouched(m) || isPinned(week, d, i) ? m : { slot: m.slot, dish: menuDish(d, m.slot), portion: 1, side: 1 })) }));
+  return resizeFrom({ ...week, days }, from);
 }
-
-export const withinTarget = (totals, target) =>
-  Math.abs(totals.kcal - target.kcal) <= target.kcal * KCAL_TOLERANCE
-  && totals.protein >= target.protein - PROTEIN_TOLERANCE;

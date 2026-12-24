@@ -15,8 +15,6 @@ const mart = Math.round(calc.calorieTarget({ age: 35, heightCm: 170, weightKg: 8
 const T = { kcal: mart, protein: P };
 const slotsOf = (day) => day.meals.map((m) => m.slot);
 const mainsOf = (w) => w.days.flatMap((day) => day.meals.filter((m) => meals.MAIN.includes(m.slot)).map((m) => m.dish));
-const count = (list) => list.reduce((a, x) => ({ ...a, [x]: (a[x] ?? 0) + 1 }), {});
-
 // --- Protein or side ---
 {
   const f = (nr) => foods.foodByNumber(nr);
@@ -32,146 +30,75 @@ const count = (list) => list.reduce((a, x) => ({ ...a, [x]: (a[x] ?? 0) + 1 }), 
   assert.deepEqual(chicken.lines.map((l) => l.part), ["p", "s", "s"]);
 }
 
-// --- Weeks hit their targets: three meals, protein first ---
-let worstK = 0, shortP = 0, topups = 0, lean = 0, mostP = 0;
+// --- The menu: the same breakfast, two lunches, the family's dinner, the same amounts every day ---
 for (const kcal of [1700, 1900, 2100, mart, 2400]) {
   const target = { kcal, protein: P };
-  for (const start of ["2026-01-05", "2026-01-12", "2026-01-19", "2026-11-09"]) {
-    const w = meals.generateWeek(start, target);
-    assert.ok(meals.isWeek(w), "a valid week");
-    assert.equal(w.v, meals.PLAN_VERSION);
-    w.days.forEach((day, d) => {
-      assert.deepEqual(slotsOf(day), ["frukost", "lunch", "middag"], "three meals");
-      assert.notEqual(day.meals[1].dish, day.meals[2].dish, "lunch and dinner differ");
-      const t = meals.dayTotals(day);
-      worstK = Math.max(worstK, Math.abs(t.kcal - kcal) / kcal);
-      shortP = Math.max(shortP, P - t.protein);
-      mostP = Math.max(mostP, t.protein);
-      // Lean dishes on a high target: the day may stay short of calories rather than go far over the protein.
-      const short = t.kcal < kcal * (1 - meals.KCAL_TOLERANCE) && t.protein >= P + 20;
-      if (short) lean++;
-      assert.ok(t.kcal >= kcal * 0.8, `${kcal} ${start} day ${d}: never far short (${t.kcal} kcal)`);
-      assert.ok(short || meals.withinTarget(t, target), `${kcal} ${start} day ${d}: ${t.kcal} kcal ${t.protein} g`);
-      for (const m of day.meals) assert.ok(m.portion <= 2 + 1e-9 && m.side <= 2.5 + 1e-9, "within bounds");
-      if (day.extra) topups++;
-    });
-  }
+  const w = meals.generateWeek("2026-11-09", target);
+  assert.ok(meals.isWeek(w) && w.v === meals.PLAN_VERSION);
+  w.days.forEach((day, d) => {
+    assert.deepEqual(slotsOf(day), ["frukost", "lunch", "middag"]);
+    assert.deepEqual(day.meals.map((m) => m.dish), ["frukost", d < 4 ? "lunch-kyckling" : "lunch-notfars", meals.FAMILY_ID]);
+    assert.deepEqual(day, w.days[d < 4 ? 0 : 4], "days with the same lunch are identical");
+    const t = meals.dayTotals(day);
+    assert.ok(Math.abs(t.kcal - kcal) <= kcal * 0.08, `${kcal} day ${d}: ${t.kcal} kcal`);
+    assert.ok(t.protein >= P - meals.PROTEIN_TOLERANCE && t.protein <= P + 35, `${kcal} day ${d}: ${t.protein} g`);
+  });
 }
-console.log(`targets ${mart}±: worst kcal error ${(worstK * 100).toFixed(1)} %, most protein short ${shortP} g, days with top-up ${topups} of 140, short lean days ${lean}, most protein ${mostP} g`);
-assert.ok(mostP <= P + 35, "never far over the protein target");
-assert.ok(lean <= 10, "short lean days are rare");
-assert.ok(topups < 40, "a top-up is the exception, not the rule");
-
-// --- Top-ups stay a sensible size: quark as the top-up never 750 g, the protein never far over ---
 {
-  meals.applyDishes({ topup: "snack-kvarg" });
-  for (const kcal of [1500, 1600, 1800, mart]) {
-    for (const start of ["2026-11-02", "2026-11-09", "2026-11-16"]) {
-      const w = meals.generateWeek(start, { kcal, protein: P });
-      for (const day of w.days) {
-        for (const e of meals.extrasInfo(day)) {
-          for (const i of e.ingredients) if (i.unit === "g") assert.ok(i.amount <= 400, `${e.name}: ${i.amount} g ${i.name}`);
-        }
-        assert.ok(meals.dayTotals(day).protein <= P + 35, `protein ${meals.dayTotals(day).protein}`);
-      }
-    }
-  }
-  meals.applyDishes();
-}
-
-// --- The rotation: four lunch/dinner dishes a week ---
-{
-  const w = meals.generateWeek("2026-11-09", T);
-  const roles = meals.rolesOf("2026-11-09");
-  assert.equal(new Set(Object.values(roles).map((d) => d.id)).size, 4, "four different dishes");
-  assert.equal(roles.A.kind, "storkok");
-  assert.equal(roles.B.kind, "storkok");
-  assert.match(roles.A.name + roles.A.ingredients.map((i) => i[0]).join(), /nöt|färs|biff/i, "A is beef");
-  assert.match(roles.B.name + roles.B.ingredients.map((i) => i[0]).join(), /kyckling/i, "B is chicken");
-  assert.equal(roles.F.kind, "fisk");
-  assert.equal(roles.Q.kind, "snabb");
-  const c = count(mainsOf(w));
-  assert.equal(Object.keys(c).length, 4, "only the four dishes");
-  assert.equal(c[roles.A.id], 5);
-  assert.equal(c[roles.B.id], 5);
-  assert.equal(c[roles.F.id], 2);
-  assert.equal(c[roles.Q.id], 2);
-  assert.ok(w.days.every((d) => d.meals[0].dish === "frukost"), "the same breakfast every day");
+  // A dish has one size, whatever day or meal it is put on.
+  const a = meals.changeDish(meals.generateWeek("2026-11-09", T), 1, "lunch", "lunch-lax");
+  const b = meals.changeDish(a, 5, "middag", "lunch-lax");
+  assert.deepEqual(meals.mealInfo(a.days[1].meals[1]), meals.mealInfo(b.days[5].meals[2]));
+  // Your own choice of lunches; one that is switched off gives way.
+  meals.applyDishes({ lunches: ["lunch-torsk", "snabb-keso"] });
+  assert.deepEqual(meals.lunchIds(), ["lunch-torsk", "snabb-keso"]);
+  const own = meals.setMenuFrom(b, 2);
+  assert.deepEqual(own.days.map((d) => d.meals[1].dish), ["lunch-kyckling", "lunch-lax", "lunch-torsk", "lunch-torsk", "snabb-keso", "snabb-keso", "snabb-keso"]);
+  assert.equal(own.days[5].meals[2].dish, "lunch-lax", "a dinner you chose stays");
+  meals.applyDishes({ lunches: ["lunch-torsk", "snabb-keso"], visible: { "lunch-torsk": false } });
+  assert.deepEqual(meals.lunchIds(), ["lunch-kyckling", "snabb-keso"]);
+  assert.ok(meals.replaceHidden(own, 0).days.every((d) => d.meals[1].dish !== "lunch-torsk"));
   meals.applyDishes({ breakfast: "frukost-kvarg" });
   assert.ok(meals.generateWeek("2026-11-09", T).days.every((d) => d.meals[0].dish === "frukost-kvarg"), "your everyday breakfast");
-  const picked = meals.changeDish(w, 2, "frukost", "frukost-oats");
-  const re = meals.setBreakfastFrom(picked, 0);
-  assert.equal(re.days[2].meals[0].dish, "frukost-oats", "a breakfast you picked stays");
-  assert.ok(re.days.filter((_, d) => d !== 2).every((d) => d.meals[0].dish === "frukost-kvarg"));
   meals.applyDishes();
-  // A built-in dish deleted: not listed, not planned, still shown on earlier days.
-  meals.applyDishes({ gone: { "lunch-lax": true } });
-  assert.ok(meals.dishOf("lunch-lax") && !meals.isListed("lunch-lax") && !meals.isVisible("lunch-lax"));
+  // The family's dinner can't be switched off or edited away, and is not in the dish list.
+  meals.applyDishes({ visible: { [meals.FAMILY_ID]: false }, gone: { [meals.FAMILY_ID]: true } });
+  assert.ok(meals.isVisible(meals.FAMILY_ID) && !meals.allDishes("huvudratt").some((d) => d.family));
   meals.applyDishes();
-  // Week to week: some dishes stay (cook what you know), some change.
-  let starts = ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"];
-  for (let i = 1; i < starts.length; i++) {
-    const a = Object.values(meals.rolesOf(starts[i - 1])).map((d) => d.id);
-    const b = Object.values(meals.rolesOf(starts[i])).map((d) => d.id);
-    const same = a.filter((x) => b.includes(x)).length;
-    assert.ok(same >= 1 && same <= 3, `${starts[i]}: ${same} of 4 kept`);
-  }
-  // A new suggestion picks other dishes.
-  const other = meals.rolesOf("2026-11-09", 1);
-  assert.notDeepEqual(Object.values(other).map((d) => d.id), Object.values(roles).map((d) => d.id));
-  // Same inputs give the same week.
-  assert.deepEqual(meals.generateWeek("2026-11-09", T), w);
-}
-
-// --- Protein before carbs: a lower target cuts the sides, not the protein ---
-{
-  const hi = meals.generateWeek("2026-11-09", { kcal: 2300, protein: P });
-  const lo = meals.generateWeek("2026-11-09", { kcal: 1800, protein: P });
-  for (let d = 0; d < 7; d++) {
-    assert.ok(meals.dayTotals(lo.days[d]).protein >= P - meals.PROTEIN_TOLERANCE, "protein kept");
-    const sideHi = hi.days[d].meals.reduce((a, m) => a + m.side, 0), sideLo = lo.days[d].meals.reduce((a, m) => a + m.side, 0);
-    assert.ok(sideLo < sideHi, `day ${d}: sides smaller`);
-  }
-  const info = meals.mealInfo(lo.days[0].meals[1]);
-  assert.ok(info.ingredients.some((i) => i.part === "p") && info.ingredients.some((i) => i.part === "s"));
 }
 
 const w = meals.generateWeek("2026-11-09", T);
 
-// --- The clock pins, it never locks; a day is over when you mark it done (or it is before today) ---
+// --- Eating something else changes that meal and nothing more ---
 {
-  meals.setNow("2026-11-11", 15 * 60); // Wednesday 15:00: breakfast and lunch are past
-  assert.ok(meals.isPinned(w, 2, 0) && meals.isPinned(w, 2, 1) && !meals.isPinned(w, 2, 2));
-  assert.ok(meals.dayOver(w, 1), "Tuesday is over");
-  assert.ok(!meals.dayOver(w, 2));
-  const changed = meals.setAdjust(w, 2, -500);
-  assert.deepEqual(changed.days[2].meals.slice(0, 2), w.days[2].meals.slice(0, 2), "past meals untouched by the app");
-  assert.notDeepEqual(changed.days[2].meals[2], w.days[2].meals[2], "dinner takes the change");
-  assert.equal(meals.moreProtein(w, 2, "lunch"), null, "no 'Mer protein' for a past meal");
-  // A past breakfast can still be changed: 3 eggs became 2, and the meals left make up the protein.
-  const bIdx = (wk) => meals.mealInfo(wk.days[2].meals[0]).ingredients;
-  const egg = bIdx(w).findIndex((i) => i.unit === "st" && /ägg/i.test(i.name));
-  if (egg >= 0) {
-    const less = meals.setAmount(w, 2, "frukost", egg, Math.max(0, bIdx(w)[egg].amount - 1));
-    assert.ok(less, "a past meal can be changed");
-    assert.equal(bIdx(less)[egg].amount, bIdx(w)[egg].amount - 1);
-    assert.deepEqual(less.days[2].meals[1], w.days[2].meals[1], "lunch (past) stays");
-    assert.notDeepEqual(less.days[2].meals[2], w.days[2].meals[2], "dinner fits again");
-    assert.ok(meals.dayTotals(less.days[2]).protein >= P - meals.PROTEIN_TOLERANCE, "the day still reaches its protein");
+  const rest = (wk, d, slot) => wk.days.map((day, i) => ({ ...day, meals: i === d ? day.meals.filter((m) => m.slot !== slot) : day.meals }));
+  for (const change of [
+    meals.setCustom(w, 3, "lunch", { name: "Pizza", kcal: 1000, protein: 45 }),
+    meals.setSkip(w, 3, "lunch", true),
+    meals.setAmount(w, 3, "lunch", 0, 100),
+    meals.changeDish(w, 3, "lunch", "lunch-lax"),
+  ]) {
+    assert.deepEqual(rest(change, 3, "lunch"), rest(w, 3, "lunch"));
+    assert.ok(meals.isWeek(change));
   }
-  meals.setNow("2026-11-11", 21 * 60);
-  assert.ok(!meals.dayOver(w, 2), "after 20 the day is not over until you say so");
-  const done = meals.setDone(w, 2, true);
-  assert.ok(meals.dayOver(done, 2) && meals.isDone(done.days[2]));
-  assert.deepEqual(done.days[2].meals, w.days[2].meals, "marking done changes nothing");
-  // On a done day a change touches only what you changed.
-  const dIng = meals.mealInfo(done.days[2].meals[2]).ingredients;
-  const d2 = meals.setAmount(done, 2, "middag", 0, dIng[0].amount + 50);
-  assert.deepEqual(d2.days[2].meals.slice(0, 2), done.days[2].meals.slice(0, 2));
-  assert.equal(meals.mealInfo(d2.days[2].meals[2]).ingredients[0].amount, dIng[0].amount + 50);
-  const again = meals.setDone(done, 2, false);
-  assert.ok(!again.days[2].done && !meals.dayOver(again, 2));
-  assert.ok(meals.isWeek(d2));
+  const pizza = meals.setCustom(w, 3, "lunch", { name: "Pizza", kcal: 1000, protein: 45 });
+  assert.deepEqual(meals.setCustom(pizza, 3, "lunch", null), w, "back to the plan is exactly the plan");
+  assert.deepEqual(meals.setSkip(meals.setSkip(w, 3, "lunch", true), 3, "lunch", false), w);
+  assert.ok(meals.proteinShort(meals.setSkip(w, 3, "lunch", true).days[3], T) > 40);
+  // Extras count, and can be taken away.
+  const s = meals.addSnack(meals.addSnack(w, 3, { name: "Glass", kcal: 250, protein: 4 }), 3, { name: "", kcal: 90, protein: 1 });
+  assert.equal(meals.dayTotals(s.days[3]).kcal, meals.dayTotals(w.days[3]).kcal + 340);
+  assert.ok(meals.isWeek(s));
+  assert.deepEqual(meals.removeSnack(meals.removeSnack(s, 3, 1), 3, 0), w);
+  assert.equal(meals.removeSnack(w, 3, 0), null);
+  assert.ok(!meals.isWeek({ ...w, days: w.days.map((d) => ({ ...d, snacks: [{ name: "x" }] })) }));
+  // A new target does not reach back to days before today, or to what you logged.
+  meals.setNow("2026-11-11", 15 * 60);
+  const lower = meals.retarget(meals.setCustom(w, 4, "lunch", { name: "Pizza", kcal: 1000, protein: 45 }), { kcal: 1800, protein: P });
+  assert.deepEqual(lower.days.slice(0, 2), w.days.slice(0, 2));
+  assert.deepEqual(lower.days[2].meals, w.days[2].meals, "today's lunch is past");
+  assert.equal(lower.days[4].meals[1].custom.name, "Pizza");
+  assert.ok(lower.days[3].meals[1].side < w.days[3].meals[1].side, "sides smaller");
   meals.setNow(null);
 }
 
@@ -187,7 +114,6 @@ const w = meals.generateWeek("2026-11-09", T);
   assert.ok(info.ingredients.some((i) => i.added && i.name === "Banan" && i.amount === 1));
   assert.ok(info.kcal >= meals.mealInfo(w.days[3].meals[0]).kcal + 100, "the banana counts");
   assert.ok(meals.isTouched(b) && meals.isWeek(a1));
-  assert.ok(meals.withinTarget(meals.dayTotals(a1.days[3]), T), "the day fits around it");
   const a2 = meals.addFood(a1, 3, "lunch", quark);
   const q = a2.days[3].meals[1].add[0];
   assert.equal(q.unit, "g");
@@ -238,44 +164,37 @@ const w = meals.generateWeek("2026-11-09", T);
   // The top-up per day, also on a day that is over, and its portions.
   meals.setNow("2026-11-12", 12 * 60);
   const other = meals.allDishes("mellanmal").find((x) => x.id !== meals.topupId());
-  const past = meals.setExtraChoice(w, 1, other.id);
+  const past = meals.setTopup(w, 1, 0, other.id);
   assert.equal(past.days[1].extra.dish, other.id, "yesterday's top-up can be changed");
   assert.deepEqual(past.days[1].meals, w.days[1].meals, "without touching yesterday's meals");
-  assert.equal(meals.setExtraChoice(w, 1, "auto"), null, "no 'auto' for a day that is over");
-  const more = meals.stepExtra(past, 1, 1);
+  assert.equal(meals.setTopup(w, 1, 0, "auto"), null, "no 'auto' for a day that is over");
+  const more = meals.stepTopup(past, 1, 0, 1);
   assert.equal(more.days[1].extra.portion, 1.5);
-  assert.equal(meals.stepExtra(meals.stepExtra(past, 1, -1), 1, -1), null, "not below half a portion");
+  assert.equal(meals.stepTopup(meals.stepTopup(past, 1, 0, -1), 1, 0, -1), null, "not below half a portion");
   assert.ok(meals.isWeek(more));
   // On a day that is over a second top-up stays when the first is changed.
   const two = { ...w, days: w.days.map((x, i) => (i === 1 ? { ...x, extra: { dish: "snack-shake", portion: 1 }, extra2: { dish: "snack-kvarg", portion: 1 } } : x)) };
-  assert.equal(meals.setExtraChoice(two, 1, "snack-kesofrukt").days[1].extra2?.dish, "snack-kvarg");
+  assert.equal(meals.setTopup(two, 1, 0, "snack-kesofrukt").days[1].extra2?.dish, "snack-kvarg");
   // Your top-ups per day: the first and a second one, both kept as you chose them.
   const t1 = meals.setTopup(w, 4, 0, "snack-kesofrukt");
   assert.equal(t1.days[4].extra.dish, "snack-kesofrukt");
   assert.ok(t1.days[4].extra.manual && !t1.days[4].extra2, "the app adds nothing to what you chose");
-  const t2 = meals.addTopup(t1, 4);
-  assert.ok(t2.days[4].extra2?.manual && t2.days[4].extra2.dish !== "snack-kesofrukt", "one more, another one");
-  assert.equal(meals.addTopup(t2, 4), null, "at most two");
+  const t2 = meals.setTopup(t1, 4, 1, "snack-kvarg");
+  assert.ok(t2.days[4].extra2?.manual);
   const t3 = meals.setTopup(t2, 4, 1, "snack-shake");
   assert.equal(t3.days[4].extra2.dish, "snack-shake");
   assert.equal(meals.extrasInfo(t3.days[4])[1].dish, "snack-shake", "the picker knows what is chosen");
   assert.equal(t3.days[4].extra.dish, "snack-kesofrukt", "the first stays");
   const t4 = meals.stepTopup(t3, 4, 1, 1);
   assert.equal(t4.days[4].extra2.portion, 1.5);
-  assert.ok(meals.withinTarget(meals.dayTotals(t4.days[4]), T) || meals.dayTotals(t4.days[4]).kcal <= T.kcal * 1.05, "the meals fit around them");
   const t5 = meals.setTopup(t4, 4, 1, "none");
   assert.ok(!t5.days[4].extra2 && t5.days[4].extra.dish === "snack-kesofrukt", "row 2 taken away");
   const t6 = meals.setTopup(t5, 4, 0, "none");
   assert.ok(!t6.days[4].extra && t6.days[4].extraOff);
   const t7 = meals.setTopup(t6, 4, 0, "auto");
-  assert.ok(!t7.days[4].extraOff && !t7.days[4].extra?.manual, "back to the app's suggestion");
+  assert.deepEqual(t7.days[4], w.days[4], "back to the plan");
   assert.equal(meals.setTopup(t6, 4, 1, "snack-shake"), null, "no second without a first");
   assert.ok(meals.isWeek(t4));
-  // The app's suggestion rotates through your list, so the week varies.
-  const firsts = [0, 1, 2].map((d) => meals.suggestedTopups(d)[0].id);
-  assert.equal(new Set(firsts).size, Math.min(3, meals.DISHES.mellanmal.filter(meals.isTopupCandidate).length));
-  const hiP = meals.generateWeek("2026-11-09", { kcal: 2200, protein: 210 });
-  assert.ok(new Set(hiP.days.map((x) => x.extra?.dish).filter(Boolean)).size >= 2, "different top-ups over the week");
   assert.equal(meals.setTopup(t3, 4, 0, "snack-shake"), null, "not the same top-up in both rows");
   const bare = { meals: [], extraOff: true };
   assert.equal(meals.proteinShort(bare, T), T.protein, "nothing eaten: all of it missing");
@@ -285,48 +204,8 @@ const w = meals.generateWeek("2026-11-09", T);
   meals.setNow(null);
 }
 
-// --- "Åt inte": the meals left make up the protein ---
+// --- Per-ingredient amounts ---
 {
-  meals.setNow("2026-11-09", 9 * 60); // Monday 09:00
-  const s = meals.setSkip(w, 0, "frukost", true);
-  const day = s.days[0];
-  assert.equal(day.meals[0].ate, 0);
-  assert.equal(meals.mealInfo(day.meals[0]).kcal, 0);
-  const t = meals.dayTotals(day);
-  assert.ok(t.protein >= P - meals.PROTEIN_TOLERANCE, `protein made up: ${t.protein}`);
-  assert.ok(day.meals.slice(1).every((m) => m.side <= 1.25 + 1e-9 || m.side <= w.days[0].meals.find((x) => x.slot === m.slot).side + 1e-9), "sides not stuffed");
-  assert.ok(t.kcal <= T.kcal * 1.05, "calories not made up beyond the target");
-  const back = meals.setSkip(s, 0, "frukost", false);
-  assert.equal(back.days[0].meals[0].ate, undefined);
-  assert.ok(meals.withinTarget(meals.dayTotals(back.days[0]), T));
-  // A past meal skipped and put back is again what was planned (its amounts are not reset).
-  meals.setNow("2026-11-09", 15 * 60);
-  const pastBack = meals.setSkip(meals.setSkip(w, 0, "lunch", true), 0, "lunch", false);
-  assert.deepEqual(pastBack.days[0].meals[1], w.days[0].meals[1]);
-  meals.setNow(null);
-}
-
-// --- "Åt något annat" ---
-{
-  const c = meals.setCustom(w, 3, "lunch", { name: "Pizza", kcal: 1100, protein: 40 });
-  assert.equal(meals.mealInfo(c.days[3].meals[1]).name, "Pizza");
-  assert.ok(meals.isLogged(c.days[3].meals[1]));
-  const undone = meals.setCustom(c, 3, "lunch", null);
-  assert.equal(undone.days[3].meals[1].custom, undefined);
-}
-
-// --- "Mer protein" and per-ingredient amounts ---
-{
-  const before = meals.mealInfo(w.days[4].meals[2]);
-  const more = meals.moreProtein(w, 4, "middag");
-  const m = more.days[4].meals[2];
-  assert.ok(m.fixP > w.days[4].meals[2].portion);
-  assert.ok(meals.mealInfo(m).protein > before.protein, "more protein in the meal");
-  assert.ok(meals.isTouched(m));
-  assert.ok(Math.abs(meals.dayTotals(more.days[4]).kcal - T.kcal) <= T.kcal * 0.06, "the day still near its calories");
-  const reset = meals.resetMeal(more, 4, "middag");
-  assert.ok(!meals.isTouched(reset.days[4].meals[2]));
-
   const dish = meals.dishOf(w.days[4].meals[1].dish);
   const side = dish.lines.findIndex((l) => l.part === "s");
   const tw = meals.tweakIngredient(w, 4, "lunch", side, -1);
@@ -343,61 +222,12 @@ const w = meals.generateWeek("2026-11-09", T);
   assert.equal(meals.tweakIngredient(w, 4, "lunch", 99, 1), null);
 }
 
-// --- Swap a dish, top-up on and off, calorie change ---
+// --- Swap a dish ---
 {
-  const lunch = w.days[1].meals[1].dish, dinner = w.days[1].meals[2].dish;
-  assert.equal(meals.changeDish(w, 1, "lunch", dinner), null, "lunch can't be the dinner's dish");
-  const other = meals.DISHES.lunch.find((d) => d.id !== lunch && d.id !== dinner);
-  const sw = meals.changeDish(w, 1, "lunch", other.id);
-  assert.equal(sw.days[1].meals[1].dish, other.id);
-  assert.deepEqual(sw.days[0], w.days[0], "other days untouched");
-  const on = meals.setExtra(w, 5, true);
-  assert.ok(on.days[5].extra?.manual);
-  assert.ok(meals.withinTarget(meals.dayTotals(on.days[5]), T), "the meals make room for it");
-  const off = meals.setExtra(on, 5, false);
-  assert.ok(off.days[5].extraOff && !off.days[5].extra);
-  // Choosing the top-up per day.
-  const quark = meals.allDishes("mellanmal").filter(meals.isTopupCandidate).find((d) => d.id !== meals.topupId());
-  if (quark) {
-    const ch = meals.setExtraChoice(w, 4, quark.id);
-    assert.equal(ch.days[4].extra.dish, quark.id);
-    assert.equal(meals.extraChoice(ch.days[4]), quark.id);
-    assert.ok(!ch.days[4].extra2, "only the one you chose");
-  }
-  {
-    const hi = meals.generateWeek("2026-11-09", { kcal: 1800, protein: 200 });
-    for (let d = 0; d < 7; d++) {
-      const ch = meals.setExtraChoice(hi, d, meals.topup2Id() ?? meals.topupId());
-      assert.ok(!ch.days[d].extra2 || ch.days[d].extra2.dish !== ch.days[d].extra.dish, "never the same top-up twice");
-    }
-  }
-  assert.equal(meals.extraChoice(meals.setExtraChoice(w, 4, "none").days[4]), "none");
-  assert.equal(meals.extraChoice(meals.setExtraChoice(off, 5, "auto").days[5]), "auto");
-  assert.equal(meals.setExtraChoice(w, 4, w.days[4].meals[1].dish), null, "a lunch is no top-up");
-  const adj = meals.setAdjust(w, 6, -400);
-  assert.ok(meals.withinTarget(meals.dayTotals(adj.days[6]), meals.dayTarget(adj.days[6], T)));
-  assert.equal(meals.setAdjust(w, 6, -5000), null);
-}
-
-// --- The week evens out ---
-{
-  const over = meals.setCustom(w, 2, "middag", { name: "Pizza", kcal: 1600, protein: 45 });
-  const overKcal = meals.dayTotals(over.days[2]).kcal - T.kcal;
-  const bal = meals.balanceOf(over, 3);
-  assert.equal(bal.over, overKcal);
-  assert.deepEqual(bal.days, [3, 4, 5, 6]);
-  assert.equal(bal.take, -Math.round(overKcal / 4 / 50) * 50);
-  assert.deepEqual(meals.balanceOf(w, 3), { over: 0, take: 0, days: [3, 4, 5, 6], unpaid: 0 });
-  const res = meals.weekResult(over, 3);
-  assert.ok(!res.days[2].ok && res.days[2].done);
-}
-
-// --- What to cook: the four dishes first ---
-{
-  const prep = meals.prepList(w);
-  assert.equal(prep[0].id, "lador");
-  assert.equal(prep[0].dishes.length, 4);
-  assert.deepEqual(prep[0].dishes.map((x) => x.count).sort(), [2, 2, 5, 5]);
+  const sw = meals.changeDish(w, 1, "middag", "middag-lax");
+  assert.equal(meals.changeDish(sw, 1, "lunch", "middag-lax"), null, "lunch can't be the dinner's dish");
+  assert.ok(meals.changeDish(w, 6, "lunch", meals.FAMILY_ID), "the family's food can be both");
+  assert.equal(meals.setTopup(w, 4, 0, "lunch-lax"), null, "a lunch is no top-up");
 }
 
 // --- Older weeks: four meals, one scale ---
@@ -444,7 +274,7 @@ const w = meals.generateWeek("2026-11-09", T);
   // The coming week is planned again entirely.
   const next = meals.migrateWeek(real.meals["2026-11-09"], old.target);
   assert.ok(next.days.every((d) => slotsOf(d).join() === "frukost,lunch,middag"));
-  assert.equal(Object.keys(count(mainsOf(next))).length, 4);
+  assert.deepEqual([...new Set(mainsOf(next))].sort(), [meals.FAMILY_ID, "lunch-kyckling", "lunch-notfars"].sort());
   // A whole old week in the past stays as it was.
   const past = meals.migrateWeek(real.meals["2026-10-26"], old.target);
   assert.deepEqual(past.days, real.meals["2026-10-26"].days);
@@ -470,13 +300,6 @@ const w = meals.generateWeek("2026-11-09", T);
   assert.ok(!meals.allDishes("huvudratt").some((d) => d.id === "egen-x"));
   meals.applyDishes({ items: { "egen-x": item } });
   assert.ok(meals.isVisible("egen-x") && meals.dishOf("egen-x").kind === "storkok");
-  // A switched-off dish is swapped out of the rest of the week for one of the same kind.
-  const fish = meals.rolesOf("2026-11-09").F.id;
-  meals.applyDishes({ visible: { [fish]: false } });
-  const rep = meals.replaceHidden(w, 0);
-  assert.ok(!mainsOf(rep).includes(fish));
-  assert.ok(rep.days.every((d) => d.meals.every((m) => meals.dishOf(m.dish).kind === meals.dishOf(w.days[0].meals.find((x) => x.slot === m.slot)?.dish)?.kind || true)));
-  meals.applyDishes();
   // Damaged data.
   meals.applyDishes({ items: { bad: { slot: "lunch", name: "", kcal: "x" } }, visible: "nope" });
   assert.ok(!meals.dishOf("bad"));
@@ -490,7 +313,7 @@ const w = meals.generateWeek("2026-11-09", T);
   meals.setAnalyzer(null);
   meals.applyDishes();
   const plain = meals.generateWeek("2026-11-09", T);
-  assert.ok(plain.days.every((d) => meals.dayTotals(d).protein >= P - 15));
+  assert.ok(plain.days.every((d) => meals.dayTotals(d).protein >= P - 15 && meals.isWeek(plain)));
   meals.setAnalyzer(foods.macrosOf);
   meals.applyDishes();
 }
